@@ -192,10 +192,25 @@ const SCHEMA = [
 
   { g: 'World', key: 'corridorLength', type: 'range', label: 'Corridor length (m)', min: 8, max: 100, step: 1, def: 30, heavy: true },
   { g: 'World', key: 'collide', type: 'toggle', label: 'Creatures bump into each other', def: false },
+  { g: 'World', key: 'corridorWidth', type: 'range', label: 'Corridor width (m)', min: 1.5, max: 16, step: 0.5, def: 4, heavy: true },
   { g: 'World', key: 'walls', type: 'toggle', label: 'Corridor walls', def: true },
-  { g: 'World', key: 'steps', type: 'toggle', label: 'Steps', def: false },
-  { g: 'World', key: 'gaps', type: 'toggle', label: 'Gaps in the floor', def: false },
-  { g: 'World', key: 'ramp', type: 'toggle', label: 'Hill / ramp', def: false },
+  { g: 'World', key: 'wallHeight', type: 'range', label: 'Wall height (m)', min: 0.3, max: 10, step: 0.1, def: 2, heavy: true },
+  { g: 'World', key: 'roof', type: 'toggle', label: 'Invisible roof on top', def: false },
+
+  { g: 'Map', key: 'steps', type: 'toggle', label: 'Steps', def: false },
+  { g: 'Map', key: 'stepCount', type: 'range', label: 'Number of steps', min: 1, max: 10, step: 1, def: 3, heavy: true },
+  { g: 'Map', key: 'stepHeight', type: 'range', label: 'Step height (m)', min: 0.03, max: 0.5, step: 0.01, def: 0.12, heavy: true },
+  { g: 'Map', key: 'gaps', type: 'toggle', label: 'Gaps in the floor', def: false },
+  { g: 'Map', key: 'gapCount', type: 'range', label: 'Number of gaps', min: 1, max: 8, step: 1, def: 2, heavy: true },
+  { g: 'Map', key: 'gapWidth', type: 'range', label: 'Gap width (m)', min: 0.2, max: 2.5, step: 0.05, def: 0.7, heavy: true },
+  { g: 'Map', key: 'ramp', type: 'toggle', label: 'Hill', def: false },
+  { g: 'Map', key: 'hillHeight', type: 'range', label: 'Hill height (m)', min: 0.1, max: 3, step: 0.05, def: 0.45, heavy: true },
+  { g: 'Map', key: 'ice', type: 'toggle', label: 'Ice patches', def: false },
+  { g: 'Map', key: 'iceFriction', type: 'range', label: 'Ice slipperiness (friction)', min: 0, max: 0.5, step: 0.01, def: 0.03 },
+  { g: 'Map', key: 'blocks', type: 'toggle', label: 'Random blocks', def: false },
+  { g: 'Map', key: 'blockCount', type: 'range', label: 'Number of blocks', min: 1, max: 60, step: 1, def: 10, heavy: true },
+  { g: 'Map', key: 'blockSize', type: 'range', label: 'Block size (m)', min: 0.1, max: 2, step: 0.05, def: 0.5, heavy: true },
+  { g: 'Map', key: 'mapSeed', type: 'button', label: '🎲 New random block layout', def: 12345 },
 
   { g: 'View', key: 'followLeader', type: 'toggle', label: 'Camera follows leader', def: true },
   { g: 'View', key: 'ghosts', type: 'toggle', label: 'Show other creatures', def: true },
@@ -208,6 +223,7 @@ const GROUP_NOTES = {
   'Anti-cheat': 'Turn these off to see what glitches and exploits they find.',
   'Helpers': 'Get-up gently rolls a fallen creature back onto its feet. Training wheels add a soft balancing push that fades away as they get better, so they learn to balance on their own.',
   'Evolution': 'Changing population size rebuilds the creatures.',
+  'Map': 'Map changes restart the current attempt. Blocks stay in the same spots every generation until you roll a new layout.',
   'World': 'Changing the world restarts the current attempt. With bumping on, they line up in rows (places shuffle every generation) and can push, climb on or knock over each other. Their score is distance from where they started.',
 };
 const S = {};
@@ -422,9 +438,24 @@ const poleMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
 let staticBodies = [], worldGroup = new THREE.Group();
 scene.add(worldGroup);
 
-const stepXs = () => [0.3, 0.38, 0.46].map(f => f * S.corridorLength);
-const gapRanges = () => S.gaps ? [[0.2 * S.corridorLength, 0.2 * S.corridorLength + 0.7], [0.6 * S.corridorLength, 0.6 * S.corridorLength + 0.7]] : [];
-function floorHeight(x) { let h = 0; if (S.steps) for (const sx of stepXs()) if (x >= sx) h += 0.12; return h; }
+const corrW = () => S.walls ? S.corridorWidth : Math.max(24, S.corridorWidth);
+const stepXs = () => { const n = S.stepCount, L = S.corridorLength; return Array.from({ length: n }, (_, i) => L * (0.28 + (n > 1 ? 0.18 * i / (n - 1) : 0))); };
+const gapRanges = () => {
+  if (!S.gaps) return [];
+  const n = S.gapCount, L = S.corridorLength;
+  return Array.from({ length: n }, (_, i) => { const x = L * (0.15 + 0.7 * (i + 0.5) / n); return [x, x + S.gapWidth]; });
+};
+const iceRanges = () => S.ice ? [[0.08, 0.16], [0.5, 0.56]].map(([a, b]) => [a * S.corridorLength, b * S.corridorLength]) : [];
+function floorHeight(x) { let h = 0; if (S.steps) for (const sx of stepXs()) if (x >= sx) h += S.stepHeight; return h; }
+function seededRandom(seed) { // mulberry32: same seed = same map every time
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const creatureMat = new CANNON.Material('creature'), iceMatP = new CANNON.Material('ice');
+const iceContact = new CANNON.ContactMaterial(creatureMat, iceMatP, { friction: S.iceFriction, restitution: 0 });
+world.addContactMaterial(iceContact);
+const iceMat = new THREE.MeshStandardMaterial({ color: 0xcdeeff, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.85 });
+const blockMat = new THREE.MeshStandardMaterial({ color: 0xb0603a, roughness: 0.8 });
 
 function textSprite(txt, scale = 0.45, color = '#fff') {
   const c = document.createElement('canvas'); c.width = 256; c.height = 96;
@@ -448,14 +479,16 @@ function checkerTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-function addStatic(he, pos, mat, ang = 0) {
-  const b = new CANNON.Body({ mass: 0, collisionFilterGroup: 1, collisionFilterMask: 2 });
+function addStatic(he, pos, mat, ang = 0, opts = {}) {
+  const b = new CANNON.Body({ mass: 0, collisionFilterGroup: 1, collisionFilterMask: 2, material: opts.phys || undefined });
   b.addShape(new CANNON.Box(new CANNON.Vec3(...he)));
   b.position.set(...pos);
   if (ang) b.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 0, 1), ang);
   world.addBody(b); staticBodies.push(b);
   const m = new THREE.Mesh(new THREE.BoxGeometry(he[0] * 2, he[1] * 2, he[2] * 2), mat);
   m.position.set(...pos); m.rotation.z = ang; m.receiveShadow = true;
+  m.castShadow = !!opts.shadow;
+  m.visible = !opts.hidden;
   worldGroup.add(m);
 }
 
@@ -484,7 +517,7 @@ function buildWorld() {
   worldGroup = new THREE.Group();
   scene.add(worldGroup);
 
-  const L = S.corridorLength, W = S.walls ? 4 : 24, x1 = L + 5;
+  const L = S.corridorLength, W = corrW(), x1 = L + 5, CW = Math.min(W, S.corridorWidth);
   spawnSlots = spawnLayout(Math.max(1, creatures.length || S.popSize), W);
   const x0 = Math.min(-3, Math.min(...spawnSlots.map(s => s.x)) + bp.bounds.minX - 1);
   const gaps = gapRanges();
@@ -505,22 +538,41 @@ function buildWorld() {
 
   // hill: up slope then down slope
   if (S.ramp) {
-    const r0 = 0.72 * L, len = Math.min(3, L * 0.1), peak = 0.45, base = floorHeight(r0);
+    const r0 = 0.72 * L, len = Math.min(3, L * 0.1) * Math.max(1, S.hillHeight / 0.6), peak = S.hillHeight, base = floorHeight(r0);
     const a = Math.atan2(peak, len), s = Math.hypot(len, peak), th = 0.1;
     addStatic([s / 2, th, W / 2], [r0 + len / 2 + th * Math.sin(a), base + peak / 2 - th * Math.cos(a), 0], rampMat, a);
     addStatic([s / 2, th, W / 2], [r0 + 1.5 * len - th * Math.sin(a), base + peak / 2 - th * Math.cos(a), 0], rampMat, -a);
   }
 
-  // walls
+  // ice patches (thin slippery sheets on top of the floor)
+  for (const [a, b] of iceRanges()) {
+    const mid = (a + b) / 2;
+    if (gaps.some(g => mid > g[0] && mid < g[1])) continue;
+    addStatic([(b - a) / 2, 0.01, W / 2], [mid, floorHeight(mid) + 0.01, 0], iceMat, 0, { phys: iceMatP });
+  }
+
+  // random blocks (same seed = same layout every generation)
+  if (S.blocks) {
+    const rnd = seededRandom(S.mapSeed);
+    for (let i = 0; i < S.blockCount; i++) {
+      const x = L * (0.1 + 0.8 * rnd()), z = (rnd() - 0.5) * (CW - 0.6);
+      const s = S.blockSize * (0.6 + 0.8 * rnd()), h = s * (0.4 + 0.6 * rnd());
+      if (gaps.some(g => x + s / 2 > g[0] && x - s / 2 < g[1])) continue;
+      addStatic([s / 2, h / 2, s / 2], [x, floorHeight(x) + h / 2, z], blockMat, 0, { shadow: true });
+    }
+  }
+
+  // walls (+ optional invisible roof so nothing can flip out)
   if (S.walls) {
-    const lx = (x1 - x0) / 2, cx = (x0 + x1) / 2;
-    addStatic([lx, 1.5, 0.1], [cx, 0.5, W / 2 + 0.1], wallMat);
-    addStatic([lx, 1.5, 0.1], [cx, 0.5, -W / 2 - 0.1], wallMat);
-    addStatic([0.1, 1.5, W / 2 + 0.2], [x0 - 0.1, 0.5, 0], wallMat);
+    const lx = (x1 - x0) / 2, cx = (x0 + x1) / 2, wh = (S.wallHeight + 1) / 2, wy = (S.wallHeight - 1) / 2;
+    addStatic([lx, wh, 0.1], [cx, wy, W / 2 + 0.1], wallMat);
+    addStatic([lx, wh, 0.1], [cx, wy, -W / 2 - 0.1], wallMat);
+    addStatic([0.1, wh, W / 2 + 0.2], [x0 - 0.1, wy, 0], wallMat);
+    if (S.roof) addStatic([lx, 0.1, W / 2 + 0.2], [cx, S.wallHeight + 0.1, 0], wallMat, 0, { hidden: true });
   }
 
   // distance lines + labels
-  const lineW = Math.min(W, 4) * 0.98;
+  const lineW = CW * 0.98;
   for (let x = 0; x <= L; x++) {
     if (gaps.some(g => x > g[0] - 0.02 && x < g[1] + 0.02)) continue;
     const m = new THREE.Mesh(new THREE.BoxGeometry(x % 5 === 0 ? 0.05 : 0.025, 0.01, lineW), x % 5 === 0 ? lineMat5 : lineMat);
@@ -528,13 +580,13 @@ function buildWorld() {
     worldGroup.add(m);
     if (x % 5 === 0 && x > 0 && x < L) {
       const sp = textSprite(x + ' m');
-      sp.position.set(x, floorHeight(x + 0.01) + 0.4, -1.6);
+      sp.position.set(x, floorHeight(x + 0.01) + 0.4, -CW / 2 + 0.4);
       worldGroup.add(sp);
     }
   }
 
   // finish line
-  const fh = floorHeight(L - 0.01), fw = Math.min(W, 4);
+  const fh = floorHeight(L - 0.01), fw = CW;
   const tex = checkerTexture(); tex.repeat.set(1, fw / 0.6);
   const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.6, fw), new THREE.MeshStandardMaterial({ map: tex }));
   fin.userData.ownMat = true;
@@ -586,7 +638,7 @@ class Creature {
     scene.add(this.group);
 
     bp.parts.forEach((p, i) => {
-      const b = new CANNON.Body({ mass: p.mass, allowSleep: false, collisionFilterGroup: 2, collisionFilterMask: S.collide ? 3 : 1, linearDamping: 0.01, angularDamping: 0.08 });
+      const b = new CANNON.Body({ mass: p.mass, allowSleep: false, collisionFilterGroup: 2, collisionFilterMask: S.collide ? 3 : 1, material: creatureMat, linearDamping: 0.01, angularDamping: 0.08 });
       b.addShape(new CANNON.Box(new CANNON.Vec3(...p.he)));
       if (p.foot) {
         const sh = p.foot.type === 'ball' ? new CANNON.Sphere(p.foot.r) : new CANNON.Box(new CANNON.Vec3(...p.foot.he));
@@ -684,7 +736,7 @@ function think(c) {
   inp[10] = Math.tanh(tb.velocity.x / 3); inp[11] = Math.tanh(tb.velocity.y / 3); inp[12] = Math.tanh(tb.velocity.z / 3);
   inp[13] = Math.tanh((tb.position.y - bp.spawnY) * 2);
   // senses: where the side walls are, and where the nearest other bot is
-  inp[14] = clamp(tb.position.z / (S.walls ? 2 : 12), -1.5, 1.5);
+  inp[14] = clamp(tb.position.z / (corrW() / 2), -1.5, 1.5);
   inp[15] = 0; inp[16] = 0;
   if (S.senseOthers && creatures.length > 1) {
     let best = Infinity, bx = 0, bz = 0;
@@ -1146,6 +1198,8 @@ function buildSettingsUI() {
         h += `<label class="set"><span>${s.label}</span><span class="sw"><input type="checkbox" data-s="${s.key}" ${S[s.key] ? 'checked' : ''}><span></span></span></label>`;
       } else if (s.type === 'range') {
         h += `<div class="set"><span>${s.label}</span><input type="range" data-s="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${S[s.key]}"><span class="val">${fmt(S[s.key], s.step)}</span></div>`;
+      } else if (s.type === 'button') {
+        h += `<button class="wide" data-b="${s.key}">${s.label}</button>`;
       } else {
         h += `<div class="set"><span>${s.label}</span><select data-s="${s.key}">${s.opts.map(([v, t]) => `<option value="${v}" ${S[s.key] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`;
       }
@@ -1163,10 +1217,22 @@ function applySetting(k) {
     case 'followLeader': if (camMode !== 'free') setCamMode(S.followLeader ? 'follow' : 'orbit'); break;
     case 'popSize': resizeGenomes(); if (!watchMode) buildPopulation(); break;
     case 'collide': buildPopulation(); break;
-    case 'walls': case 'corridorLength': case 'steps': case 'gaps': case 'ramp': buildWorld(); restartRun(); break;
+    case 'iceFriction': iceContact.friction = S.iceFriction; break;
+    case 'walls': case 'corridorLength': case 'corridorWidth': case 'wallHeight': case 'roof':
+    case 'steps': case 'stepCount': case 'stepHeight': case 'gaps': case 'gapCount': case 'gapWidth':
+    case 'ramp': case 'hillHeight': case 'ice': case 'blocks': case 'blockCount': case 'blockSize': case 'mapSeed':
+      buildWorld(); restartRun(); break;
   }
   saveSoon();
 }
+$('setBody').addEventListener('click', e => {
+  const b = e.target.closest('button[data-b]'); if (!b) return;
+  if (b.dataset.b === 'mapSeed') {
+    S.mapSeed = Math.floor(Math.random() * 1e9);
+    if (!S.blocks) { S.blocks = true; buildSettingsUI(); }
+    applySetting('mapSeed');
+  }
+});
 $('setBody').addEventListener('input', e => {
   const k = e.target.dataset.s; if (!k) return;
   const s = SCHEMA_BY[k];
@@ -1185,6 +1251,7 @@ $('setDefaults').onclick = () => {
   setDefaults();
   world.gravity.set(0, -S.gravity, 0);
   world.defaultContactMaterial.friction = S.friction;
+  iceContact.friction = S.iceFriction;
   sun.castShadow = S.shadows;
   creatures.forEach(c => c.cons.forEach(k => k.setMotorMaxForce(S.muscle)));
   resizeGenomes();

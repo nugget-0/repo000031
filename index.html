@@ -205,6 +205,8 @@ const SCHEMA = [
   { g: 'Physics', key: 'friction', type: 'range', label: 'Floor friction', min: 0, max: 2, step: 0.05, def: 0.8 },
   { g: 'Physics', key: 'muscle', type: 'range', label: 'Muscle strength', min: 5, max: 300, step: 5, def: 60 },
   { g: 'Physics', key: 'motorSpeed', type: 'range', label: 'Muscle speed', min: 1, max: 20, step: 0.5, def: 8 },
+  { g: 'Physics', key: 'substeps', type: 'range', label: 'Physics accuracy (substeps)', min: 1, max: 8, step: 1, def: 2 },
+  { g: 'Anti-cheat', key: 'unstick', type: 'toggle', label: 'Pop bots out of walls', def: true },
 
   { g: 'Evolution', key: 'popSize', type: 'range', label: 'Population size', min: 2, max: 60, step: 1, def: 24, heavy: true },
   { g: 'Evolution', key: 'mutationRate', type: 'range', label: 'Mutation rate', min: 0, max: 1, step: 0.01, def: 0.08 },
@@ -606,10 +608,12 @@ function buildWorld() {
   // walls (+ optional invisible roof so nothing can flip out)
   if (S.walls) {
     const lx = (x1 - x0) / 2, cx = (x0 + x1) / 2, wh = (S.wallHeight + 1) / 2, wy = (S.wallHeight - 1) / 2;
-    addStatic([lx, wh, 0.1], [cx, wy, W / 2 + 0.1], wallMat);
-    addStatic([lx, wh, 0.1], [cx, wy, -W / 2 - 0.1], wallMat);
-    addStatic([0.1, wh, W / 2 + 0.2], [x0 - 0.1, wy, 0], wallMat);
-    if (S.roof) addStatic([lx, 0.1, W / 2 + 0.2], [cx, S.wallHeight + 0.1, 0], wallMat, 0, { hidden: true });
+    // thick walls (1 m) so fast parts can't tunnel into them
+    const T = 1;
+    addStatic([lx, wh, T], [cx, wy, W / 2 + T], wallMat);
+    addStatic([lx, wh, T], [cx, wy, -W / 2 - T], wallMat);
+    addStatic([T, wh, W / 2 + 2 * T], [x0 - T, wy, 0], wallMat);
+    if (S.roof) addStatic([lx, T, W / 2 + 2 * T], [cx, S.wallHeight + T, 0], wallMat, 0, { hidden: true });
   }
 
   // distance lines + labels
@@ -847,7 +851,6 @@ function think(c) {
     e += Math.abs(out[j]) * power;
   }
   c.energy += J ? e / J : 0;
-  helpers(c);
 }
 
 /* ---------------- achievements ---------------- */
@@ -964,8 +967,9 @@ function righten(tb, K, D) {
   tb.torque.x += ax * K - tb.angularVelocity.x * D;
   tb.torque.z += az * K - tb.angularVelocity.z * D;
 }
-function helpers(c) {
+function helpers(c, dt) {
   const tb = c.torso, m = bp.totalMass;
+  tb.quaternion.vmult(UPV, _up);
   if (S.trainingWheels) {
     const w = S.wheelStrength * (S.wheelFade > 0 ? Math.max(0, 1 - gen / S.wheelFade) : 1);
     if (w > 0) righten(tb, w * 6 * m, w * 1.2 * m);
@@ -976,9 +980,29 @@ function helpers(c) {
     tb.force.y += m * S.gravity * 0.7; // lift a bit so legs can swing under
     if (_up.y > 0.85) { c.gettingUp = false; c.downT = 0; }
   } else if (_up.y < 0.4 && c.steps * DT > SETTLE) {
-    c.downT += DT;
+    c.downT += dt;
     if (c.downT > S.getUpDelay) { c.gettingUp = true; c.getUps++; c.helpedSinceDown = true; }
   } else c.downT = 0;
+}
+
+/* If any part ends up inside a side wall (or above the roof), slide the whole bot back in. */
+function unstick(c) {
+  const W = corrW() / 2;
+  let dz = 0, dy = 0;
+  for (const b of c.bodies) {
+    const z = b.position.z, y = b.position.y;
+    if (y < S.wallHeight) {
+      if (z > W && W - 0.1 - z < dz) dz = W - 0.1 - z;
+      else if (z < -W && -W + 0.1 - z > dz) dz = -W + 0.1 - z;
+    }
+    if (S.roof && y > S.wallHeight && S.wallHeight - 0.1 - y < dy) dy = S.wallHeight - 0.1 - y;
+  }
+  if (!dz && !dy) return;
+  for (const b of c.bodies) {
+    b.position.z += dz; b.position.y += dy;
+    if (dz) b.velocity.z *= -0.2;
+    if (dy) b.velocity.y = Math.min(0, b.velocity.y);
+  }
 }
 
 function noveltyKey(c) {
@@ -1008,6 +1032,7 @@ function post(c) {
     }
   }
   if (bad) { c.glitched = true; return endC(c, 'glitch'); }
+  if (S.unstick && S.walls) unstick(c);
 
   tb.quaternion.vmult(UPV, _up);
   const t = c.steps * DT;
@@ -1146,7 +1171,12 @@ function buildPopulation() {
 function simStep() {
   if (!creatures.length) return;
   for (const c of creatures) if (c.alive) think(c);
-  world.step(DT);
+  // substeps: smaller physics steps = fast parts don't pass through walls (costs speed)
+  const n = Math.max(1, Math.round(S.substeps)), sdt = DT / n;
+  for (let i = 0; i < n; i++) {
+    for (const c of creatures) if (c.alive) helpers(c, sdt); // forces reset every step, so re-apply
+    world.step(sdt);
+  }
   genTime += DT;
   let any = false;
   for (const c of creatures) if (c.alive) { post(c); if (c.alive) any = true; }
@@ -1400,9 +1430,9 @@ $('setBody').addEventListener('click', e => {
 const HARD = {
   popSize: [2, 300], elites: [0, 100], mutationRate: [0, 1], memoryKeep: [0, 0.99], simSpeed: [1, 200],
   stepCount: [1, 60], gapCount: [1, 40], blockCount: [1, 400], corridorLength: [3, 2000], corridorWidth: [0.8, 200],
-  jointLimitDeg: [1, 180], timeLimit: [1, 3600], curiosityFade: [1, 100000], wheelFade: [0, 100000],
+  jointLimitDeg: [1, 180], substeps: [1, 20], timeLimit: [1, 3600], curiosityFade: [1, 100000], wheelFade: [0, 100000],
 };
-const INT_KEYS = new Set(['popSize', 'elites', 'simSpeed', 'stepCount', 'gapCount', 'blockCount', 'curiosityFade', 'wheelFade']);
+const INT_KEYS = new Set(['substeps', 'popSize', 'elites', 'simSpeed', 'stepCount', 'gapCount', 'blockCount', 'curiosityFade', 'wheelFade']);
 function cleanNum(k, v) {
   const s = SCHEMA_BY[k], [lo, hi] = HARD[k] || [s.min, Infinity];
   v = clamp(v, lo, hi);

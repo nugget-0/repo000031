@@ -188,6 +188,7 @@ const SCHEMA = [
   { g: 'Speed', key: 'turbo', type: 'toggle', label: 'Turbo (max speed)', def: false },
 
   { g: 'World', key: 'corridorLength', type: 'range', label: 'Corridor length (m)', min: 8, max: 100, step: 1, def: 30, heavy: true },
+  { g: 'World', key: 'collide', type: 'toggle', label: 'Creatures bump into each other', def: false },
   { g: 'World', key: 'walls', type: 'toggle', label: 'Corridor walls', def: true },
   { g: 'World', key: 'steps', type: 'toggle', label: 'Steps', def: false },
   { g: 'World', key: 'gaps', type: 'toggle', label: 'Gaps in the floor', def: false },
@@ -203,7 +204,7 @@ const GROUP_NOTES = {
   'Anti-cheat': 'Turn these off to see what glitches and exploits they find.',
   'Helpers': 'Get-up gently rolls a fallen creature back onto its feet. Training wheels add a soft balancing push that fades away as they get better, so they learn to balance on their own.',
   'Evolution': 'Changing population size rebuilds the creatures.',
-  'World': 'Changing the world restarts the current attempt.',
+  'World': 'Changing the world restarts the current attempt. With bumping on, they line up in rows (places shuffle every generation) and can push, climb on or knock over each other. Their score is distance from where they started.',
 };
 const S = {};
 function setDefaults() { for (const s of SCHEMA) S[s.key] = s.def; }
@@ -283,14 +284,22 @@ function blueprint(d) {
     }
   }
   let minY = Infinity;
+  const bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  const grow = (c, h) => {
+    bounds.minX = Math.min(bounds.minX, c[0] - h[0]); bounds.maxX = Math.max(bounds.maxX, c[0] + h[0]);
+    bounds.minZ = Math.min(bounds.minZ, c[2] - h[2]); bounds.maxZ = Math.max(bounds.maxZ, c[2] + h[2]);
+  };
   for (const pt of parts) {
     minY = Math.min(minY, pt.pos[1] - pt.he[1]);
+    grow(pt.pos, pt.he);
     if (pt.foot) {
-      const fy = pt.pos[1] + pt.foot.off[1];
-      minY = Math.min(minY, pt.foot.type === 'ball' ? fy - pt.foot.r : fy - pt.foot.he[1]);
+      const fc = pt.pos.map((v, i) => v + pt.foot.off[i]);
+      const fh = pt.foot.type === 'ball' ? [pt.foot.r, pt.foot.r, pt.foot.r] : pt.foot.he;
+      minY = Math.min(minY, fc[1] - fh[1]);
+      grow(fc, fh);
     }
   }
-  return { parts, joints, J: joints.length, spawnY: -minY + 0.06, totalMass: parts.reduce((s, p) => s + p.mass, 0) };
+  return { parts, joints, J: joints.length, spawnY: -minY + 0.06, bounds, totalMass: parts.reduce((s, p) => s + p.mass, 0) };
 }
 
 /* ---------------- brains (tiny neural nets) ---------------- */
@@ -416,6 +425,20 @@ function addStatic(he, pos, mat, ang = 0) {
   worldGroup.add(m);
 }
 
+/* Where each creature starts. Without bumping they all overlap at the start line like ghosts. */
+let spawnSlots = [{ x: 0, z: 0 }];
+function spawnLayout(n, W) {
+  if (!S.collide) return Array.from({ length: n }, () => ({ x: 0, z: 0 }));
+  const b = bp.bounds, sx = b.maxX - b.minX + 0.4, sz = b.maxZ - b.minZ + 0.35;
+  const cols = Math.max(1, Math.min(n, Math.floor((W - 0.3) / sz)));
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const col = i % cols, row = Math.floor(i / cols);
+    out.push({ x: -row * sx, z: (col - (cols - 1) / 2) * sz - (b.minZ + b.maxZ) / 2 });
+  }
+  return out;
+}
+
 function buildWorld() {
   for (const b of staticBodies) world.removeBody(b);
   staticBodies = [];
@@ -427,7 +450,9 @@ function buildWorld() {
   worldGroup = new THREE.Group();
   scene.add(worldGroup);
 
-  const L = S.corridorLength, W = S.walls ? 4 : 24, x0 = -3, x1 = L + 5;
+  const L = S.corridorLength, W = S.walls ? 4 : 24, x1 = L + 5;
+  spawnSlots = spawnLayout(Math.max(1, creatures.length || S.popSize), W);
+  const x0 = Math.min(-3, Math.min(...spawnSlots.map(s => s.x)) + bp.bounds.minX - 1);
   const gaps = gapRanges();
 
   // floor pieces (split at steps and gaps)
@@ -527,7 +552,7 @@ class Creature {
     scene.add(this.group);
 
     bp.parts.forEach((p, i) => {
-      const b = new CANNON.Body({ mass: p.mass, allowSleep: false, collisionFilterGroup: 2, collisionFilterMask: 1, linearDamping: 0.01, angularDamping: 0.08 });
+      const b = new CANNON.Body({ mass: p.mass, allowSleep: false, collisionFilterGroup: 2, collisionFilterMask: S.collide ? 3 : 1, linearDamping: 0.01, angularDamping: 0.08 });
       b.addShape(new CANNON.Box(new CANNON.Vec3(...p.he)));
       if (p.foot) {
         const sh = p.foot.type === 'ball' ? new CANNON.Sphere(p.foot.r) : new CANNON.Box(new CANNON.Vec3(...p.foot.he));
@@ -567,13 +592,14 @@ class Creature {
     this.out = new Float32Array(J);
     this.ang = new Float32Array(J);
     this.sp = new Float32Array(J);
+    this.sx = 0; this.sz = 0; // spawn spot
     this.reset();
   }
   get torso() { return this.bodies[0]; }
   reset() {
     this.bodies.forEach((b, i) => {
       const p = bp.parts[i].pos;
-      b.position.set(p[0], p[1] + bp.spawnY + floorHeight(0), p[2]);
+      b.position.set(p[0] + this.sx, p[1] + bp.spawnY + floorHeight(0), p[2] + this.sz);
       b.previousPosition.copy(b.position);
       b.quaternion.set(0, 0, 0, 1);
       b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0);
@@ -583,7 +609,7 @@ class Creature {
     for (const c of this.cons) c.setMotorSpeed(0);
     this.alive = true; this.ended = ''; this.steps = 0; this.energy = 0;
     this.novelty = new Set(); this.finished = false; this.finishTime = 0; this.glitched = false;
-    this.flipT = 0; this.downT = 0; this.gettingUp = false; this.getUps = 0; this.progX = 0; this.progT = 0; this.distX = 0; this.maxX = 0;
+    this.flipT = 0; this.downT = 0; this.gettingUp = false; this.getUps = 0; this.progX = this.sx; this.progT = 0; this.distX = 0; this.maxX = this.sx;
     this.out.fill(0); this.sp.fill(0); this.ang.fill(0);
   }
   dispose() {
@@ -715,7 +741,7 @@ function noveltyKey(c) {
 function endC(c, why) {
   c.alive = false; c.ended = why;
   const x = c.torso.position.x;
-  c.distX = Number.isFinite(x) ? x : 0;
+  c.distX = Number.isFinite(x) ? x - c.sx : 0;
   for (const k of c.cons) k.setMotorSpeed(0);
   for (const b of c.bodies) { b.allowSleep = true; b.sleep(); }
 }
@@ -749,7 +775,7 @@ function post(c) {
 
 function fitnessOf(c) {
   if (c.glitched) return -5;
-  const gw = goalW(), x = c.alive ? c.torso.position.x : c.distX;
+  const gw = goalW(), x = c.alive ? c.torso.position.x - c.sx : c.distX;
   let f = 0;
   if (S.distReward) f += gw * Math.max(0, x);
   if (c.finished) {
@@ -803,7 +829,14 @@ function endGeneration() {
 
 function restartRun() {
   genTime = 0; leader = null;
-  creatures.forEach((c, i) => { c.genome = watchMode ? champion : genomes[i]; c.reset(); });
+  const order = creatures.map((_, i) => i);
+  if (S.collide) for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  creatures.forEach((c, i) => {
+    const s = spawnSlots[order[i]] || { x: 0, z: 0 };
+    c.sx = s.x; c.sz = s.z;
+    c.genome = watchMode ? champion : genomes[i];
+    c.reset();
+  });
 }
 
 function freshGenomes() { genomes = []; for (let i = 0; i < S.popSize; i++) genomes.push(randomGenome(bp.J)); }
@@ -819,7 +852,8 @@ function buildPopulation() {
   creatures = [];
   const list = (watchMode && champion) ? [champion] : genomes;
   list.forEach((g, i) => creatures.push(new Creature(g, i, list.length)));
-  genTime = 0; leader = null;
+  buildWorld();   // spawn rows (and how far back the start area goes) depend on how many there are
+  restartRun();
 }
 
 function simStep() {
@@ -993,7 +1027,7 @@ function updateHUD() {
   $('hGen').textContent = gen + 1;
   $('hTime').textContent = `${genTime.toFixed(1)}s / ${timeCap()}s`;
   $('hAlive').textContent = `${creatures.filter(c => c.alive).length} / ${creatures.length}`;
-  const lx = leader ? (leader.alive ? leader.torso.position.x : leader.distX) : NaN;
+  const lx = leader ? (leader.alive ? leader.torso.position.x - leader.sx : leader.distX) : NaN;
   $('hLead').textContent = Number.isFinite(lx) ? `${Math.max(0, lx).toFixed(1)} / ${S.corridorLength} m` : '–';
   $('hLast').textContent = gen > 0 ? lastBest.toFixed(1) + ' m' : '–';
   $('hRec').textContent = record > 0 ? record.toFixed(1) + ' m' : '–';
@@ -1054,6 +1088,7 @@ function applySetting(k) {
     case 'shadows': sun.castShadow = S.shadows; break;
     case 'followLeader': if (camMode !== 'free') setCamMode(S.followLeader ? 'follow' : 'orbit'); break;
     case 'popSize': resizeGenomes(); if (!watchMode) buildPopulation(); break;
+    case 'collide': buildPopulation(); break;
     case 'walls': case 'corridorLength': case 'steps': case 'gaps': case 'ramp': buildWorld(); restartRun(); break;
   }
   saveSoon();
@@ -1079,8 +1114,7 @@ $('setDefaults').onclick = () => {
   sun.castShadow = S.shadows;
   creatures.forEach(c => c.cons.forEach(k => k.setMotorMaxForce(S.muscle)));
   resizeGenomes();
-  if (!watchMode) buildPopulation();
-  buildWorld(); restartRun();
+  buildPopulation();
   buildSettingsUI(); saveAll();
 };
 

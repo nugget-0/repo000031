@@ -134,7 +134,7 @@ import * as CANNON from 'cannon-es';
 
 const DT = 1 / 60;        // physics step
 const HID = 16;           // hidden neurons in each brain
-const BASE_IN = 14;       // brain inputs before the per-joint ones
+const BASE_IN = 17;       // brain inputs before the per-joint ones
 const SETTLE = 0.6;       // seconds with joints locked after spawning, so they land on their feet
 const RAMP = 0.8;         // then muscles fade in over this long instead of yanking at full power
 let motorCorr = -1;       // learns which way the joint motors turn (used by joint limits)
@@ -171,6 +171,9 @@ const SCHEMA = [
   { g: 'Rewards', key: 'energyStrength', type: 'range', label: 'Energy penalty strength', min: 0, max: 3, step: 0.1, def: 0.5 },
   { g: 'Rewards', key: 'curiosity', type: 'toggle', label: 'Curiosity bonus', def: true },
   { g: 'Rewards', key: 'curiosityStrength', type: 'range', label: 'Curiosity strength', min: 0, max: 3, step: 0.1, def: 1 },
+  { g: 'Rewards', key: 'sharedCuriosity', type: 'toggle', label: 'Shared curiosity (copying others is boring)', def: true },
+  { g: 'Rewards', key: 'memoryKeep', type: 'range', label: 'Remember past gens', min: 0, max: 0.98, step: 0.02, def: 0.8 },
+  { g: 'Senses', key: 'senseOthers', type: 'toggle', label: 'See the nearest other bot', def: true },
   { g: 'Rewards', key: 'curiosityFade', type: 'range', label: 'Curiosity fades over (gens)', min: 2, max: 200, step: 1, def: 20 },
 
   { g: 'Physics', key: 'gravity', type: 'range', label: 'Gravity', min: 0, max: 25, step: 0.1, def: 9.8 },
@@ -201,6 +204,7 @@ const SCHEMA = [
 const SCHEMA_BY = Object.fromEntries(SCHEMA.map(s => [s.key, s]));
 const GROUP_NOTES = {
   'Phase': 'Auto starts with no goal: creatures are only rewarded for trying new things with their body. The goal (reach the finish) fades in as curiosity fades out.',
+  'Senses': 'Every brain also feels where the side walls are. Seeing others lets them react to bots nearby (dodge, push, follow).',
   'Anti-cheat': 'Turn these off to see what glitches and exploits they find.',
   'Helpers': 'Get-up gently rolls a fallen creature back onto its feet. Training wheels add a soft balancing push that fades away as they get better, so they learn to balance on their own.',
   'Evolution': 'Changing population size rebuilds the creatures.',
@@ -315,9 +319,31 @@ function randomGenome(J) {
 }
 function mutate(g) { for (let i = 0; i < g.length; i++) if (Math.random() < S.mutationRate) g[i] += gauss() * S.mutationSize; }
 
+/* ---------------- IndexedDB save (much bigger than localStorage) ---------------- */
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('nugget-evolve', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  return {
+    async get(k) {
+      const db = await open();
+      return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    },
+    async set(k, v) {
+      const db = await open();
+      return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+    },
+  };
+})();
+
 /* ---------------- load save ---------------- */
 let save = null;
-try { save = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { save = null; }
+try { save = await idb.get('save'); } catch (e) { save = null; }
+if (!save) { try { save = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { save = null; } } // old saves
 setDefaults();
 if (save && save.settings) for (const k in save.settings) if (k in S) S[k] = save.settings[k];
 let design = (save && save.design && save.design.torso && Array.isArray(save.design.limbs)) ? save.design : presetDesign('dog');
@@ -326,12 +352,20 @@ try { bp = blueprint(design); } catch (e) { design = presetDesign('dog'); bp = b
 
 let gen = 0, history = [], record = 0, lastBest = 0, champion = null, lastNote = 'Gen 1 is starting: watch them flail!';
 let genomes = [];
+let memory = new Map();   // shared curiosity: how often the whole population has been in each pose/spot
+let genSeen = new Map();  // same, but just this generation
 if (save) {
-  gen = save.gen || 0; history = save.history || []; record = save.record || 0; lastBest = save.lastBest || 0;
   const size = genomeSize(bp.J);
   if (save.champion && save.champion.length === size) champion = Float32Array.from(save.champion);
   if (Array.isArray(save.genomes) && save.genomes.length && save.genomes.every(g => g.length === size)) genomes = save.genomes.map(g => Float32Array.from(g));
-  if (gen > 0) lastNote = `Welcome back. Continuing from gen ${gen + 1}.`;
+  if (genomes.length) {
+    gen = save.gen || 0; history = save.history || []; record = save.record || 0; lastBest = save.lastBest || 0;
+    if (save.memory instanceof Map) memory = save.memory;
+    if (gen > 0) lastNote = `Welcome back. Continuing from gen ${gen + 1}.`;
+  } else if (save.genomes) {
+    champion = null;
+    lastNote = 'Brains got new senses (seeing other bots + walls), so evolution restarted. Gen 1 is starting!';
+  }
 }
 
 /* ---------------- three.js scene ---------------- */
@@ -608,7 +642,7 @@ class Creature {
     });
     for (const c of this.cons) c.setMotorSpeed(0);
     this.alive = true; this.ended = ''; this.steps = 0; this.energy = 0;
-    this.novelty = new Set(); this.finished = false; this.finishTime = 0; this.glitched = false;
+    this.novelty = new Set(); this.novScore = 0; this.finished = false; this.finishTime = 0; this.glitched = false;
     this.flipT = 0; this.downT = 0; this.gettingUp = false; this.getUps = 0; this.progX = this.sx; this.progT = 0; this.distX = 0; this.maxX = this.sx;
     this.out.fill(0); this.sp.fill(0); this.ang.fill(0);
   }
@@ -649,6 +683,18 @@ function think(c) {
   inp[8] = _fw.x; inp[9] = _fw.z;
   inp[10] = Math.tanh(tb.velocity.x / 3); inp[11] = Math.tanh(tb.velocity.y / 3); inp[12] = Math.tanh(tb.velocity.z / 3);
   inp[13] = Math.tanh((tb.position.y - bp.spawnY) * 2);
+  // senses: where the side walls are, and where the nearest other bot is
+  inp[14] = clamp(tb.position.z / (S.walls ? 2 : 12), -1.5, 1.5);
+  inp[15] = 0; inp[16] = 0;
+  if (S.senseOthers && creatures.length > 1) {
+    let best = Infinity, bx = 0, bz = 0;
+    for (const o of creatures) {
+      if (o === c) continue;
+      const op = o.torso.position, dx = op.x - tb.position.x, dz = op.z - tb.position.z, d = dx * dx + dz * dz;
+      if (d < best && Number.isFinite(d)) { best = d; bx = dx; bz = dz; }
+    }
+    if (best < Infinity) { inp[15] = Math.tanh(bx / 2); inp[16] = Math.tanh(bz / 2); }
+  }
 
   // joint angle sensors
   for (let j = 0; j < J; j++) {
@@ -762,9 +808,16 @@ function post(c) {
   if (p.x > c.maxX) c.maxX = p.x;
   if (p.x > c.progX + 0.25) { c.progX = p.x; c.progT = t; }
   if (c.steps % 12 === 0) {
-    const n = c.novelty.size;
-    c.novelty.add(noveltyKey(c));
-    if (c.novelty.size > n && curW() > 0) c.progT = t;
+    const k = noveltyKey(c);
+    if (!c.novelty.has(k)) {
+      c.novelty.add(k);
+      const seen = (genSeen.get(k) || 0) + 1;
+      genSeen.set(k, seen);
+      // shared curiosity: a pose/spot the others already found is worth much less
+      const v = S.sharedCuriosity ? 1 / (seen + (memory.get(k) || 0)) : 1;
+      c.novScore += v;
+      if (v > 0.25 && curW() > 0) c.progT = t; // only truly new stuff counts as "not stuck"
+    }
   }
   if (p.x >= S.corridorLength) { c.finished = true; c.finishTime = t; return endC(c, 'finished'); }
   if (p.y < -3) return endC(c, 'fell');
@@ -783,7 +836,7 @@ function fitnessOf(c) {
     if (S.speedBonus) f += gw * 15 * Math.max(0, 1 - c.finishTime / timeCap());
   }
   if (S.energyPenalty) f -= S.energyStrength * 4 * c.energy / Math.max(1, c.steps);
-  f += curW() * c.novelty.size * 0.15;
+  f += curW() * c.novScore * 0.25;
   return f;
 }
 
@@ -806,6 +859,7 @@ function evolve(fits) {
 function endGeneration() {
   for (const c of creatures) if (c.alive) endC(c, 'time');
   if (watchMode) { restartRun(); return; }
+  finalNovelty();
   const fits = creatures.map(fitnessOf);
   let bi = 0;
   fits.forEach((f, i) => { if (f > fits[bi]) bi = i; });
@@ -821,14 +875,34 @@ function endGeneration() {
   champion = genomes[bi].slice();
   lastNote = `Gen ${gen + 1}: best ${best.toFixed(1)} m · ${fin} finished${gl ? ` · ${gl} glitched` : ''}`;
   evolve(fits);
+  updateMemory();
   gen++;
   chartDirty = true;
   saveAll();
   restartRun();
 }
 
+/* Fair final curiosity score: everyone is judged against what the WHOLE population found. */
+function finalNovelty() {
+  for (const c of creatures) {
+    if (!S.sharedCuriosity) { c.novScore = c.novelty.size; continue; }
+    let s = 0;
+    for (const k of c.novelty) s += 1 / ((genSeen.get(k) || 1) + (memory.get(k) || 0));
+    c.novScore = s;
+  }
+}
+/* Population memory: what everyone did fades a little each generation, so old tricks stay boring for a while. */
+function updateMemory() {
+  if (S.sharedCuriosity) {
+    for (const [k, v] of memory) { const nv = v * S.memoryKeep; if (nv < 0.05) memory.delete(k); else memory.set(k, nv); }
+    for (const [k, v] of genSeen) memory.set(k, (memory.get(k) || 0) + v);
+    while (memory.size > 30000) memory.delete(memory.keys().next().value);
+  }
+  genSeen.clear();
+}
+
 function restartRun() {
-  genTime = 0; leader = null;
+  genTime = 0; leader = null; genSeen.clear();
   const order = creatures.map((_, i) => i);
   if (S.collide) for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
   creatures.forEach((c, i) => {
@@ -867,14 +941,14 @@ function simStep() {
 }
 
 /* ---------------- saving ---------------- */
-const packG = g => Array.from(g, v => Math.round(v * 1e4) / 1e4);
 function saveAll() {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({
-      settings: S, design, gen, history: history.slice(-300), record, lastBest,
-      champion: champion ? packG(champion) : null, genomes: genomes.map(packG),
-    }));
-  } catch (e) { /* storage full or blocked: keep running */ }
+  const data = {
+    v: 2, settings: { ...S }, design: clone(design), gen, history: history.slice(-300), record, lastBest,
+    champion: champion ? champion.slice() : null, genomes: genomes.map(g => g.slice()), memory: new Map(memory),
+  };
+  idb.set('save', data)
+    .then(() => { try { localStorage.removeItem(SAVE_KEY); } catch (e) { } })
+    .catch(() => { /* storage blocked: keep running */ });
 }
 let saveTimer = 0;
 function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveAll, 500); }
@@ -1203,7 +1277,7 @@ function closeEditor(apply) {
     gen = 0; history = []; record = 0; lastBest = 0; champion = null; chartDirty = true;
     watchMode = false; $('bWatch').classList.remove('on');
     lastNote = 'New body! Gen 1 is starting.';
-    freshGenomes(); buildPopulation(); saveAll();
+    memory.clear(); freshGenomes(); buildPopulation(); saveAll();
   }
   workDesign = null; rebuildPreview();
   editing = false;
@@ -1275,7 +1349,7 @@ $('bReset').onclick = () => {
   gen = 0; history = []; record = 0; lastBest = 0; champion = null; chartDirty = true;
   watchMode = false; $('bWatch').classList.remove('on');
   lastNote = 'Evolution reset. Fresh random brains!';
-  freshGenomes(); buildPopulation(); saveAll();
+  memory.clear(); freshGenomes(); buildPopulation(); saveAll();
 };
 addEventListener('keydown', e => {
   if (e.target.closest('input,select,textarea')) return;

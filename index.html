@@ -29,7 +29,9 @@ details{border-top:1px solid var(--line);padding:4px 0}
 summary{cursor:pointer;font-weight:600;padding:8px 0;color:var(--acc)}
 .set{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;font-size:13px}
 .set>span:first-child{flex:1}
-.set input[type=range]{width:120px}
+.set input[type=range]{width:92px}
+.num{width:60px;flex:none;background:#1b1f2b;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 5px;font:inherit;font-size:12px}
+.num:focus{outline:none;border-color:var(--acc)}
 .val{width:40px;text-align:right;color:var(--mut);font-variant-numeric:tabular-nums;font-size:12px}
 select{font:inherit;font-size:13px;background:#1b1f2b;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:5px;max-width:170px}
 .sw{position:relative;width:42px;height:24px;flex:none}
@@ -44,7 +46,7 @@ select{font:inherit;font-size:13px;background:#1b1f2b;color:var(--fg);border:1px
 .limb .top button{min-height:30px;padding:3px 8px;font-size:12px;margin-left:4px}
 .grid{display:grid;grid-template-columns:auto 1fr;gap:5px 8px;align-items:center;font-size:12px}
 .grid .rv{display:flex;gap:6px;align-items:center}
-.grid .rv input{flex:1;min-width:0}
+.grid .rv input[type=range]{flex:1;min-width:0}
 .wide{width:100%;margin:6px 0}
 .actions{display:flex;gap:8px;position:sticky;bottom:-14px;background:var(--bg);padding:10px 0 14px}
 .actions button{flex:1}
@@ -1358,7 +1360,7 @@ function buildSettingsUI() {
       if (s.type === 'toggle') {
         h += `<label class="set"><span>${s.label}</span><span class="sw"><input type="checkbox" data-s="${s.key}" ${S[s.key] ? 'checked' : ''}><span></span></span></label>`;
       } else if (s.type === 'range') {
-        h += `<div class="set"><span>${s.label}</span><input type="range" data-s="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${S[s.key]}"><span class="val">${fmt(S[s.key], s.step)}</span></div>`;
+        h += `<div class="set"><span>${s.label}</span><input type="range" data-s="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${S[s.key]}"><input type="number" class="num" data-s="${s.key}" step="any" value="${+Number(S[s.key]).toFixed(3)}"></div>`;
       } else if (s.type === 'button') {
         h += `<button class="wide" data-b="${s.key}">${s.label}</button>`;
       } else {
@@ -1394,19 +1396,45 @@ $('setBody').addEventListener('click', e => {
     applySetting('mapSeed');
   }
 });
+/* Typed numbers can go past the slider (that's the fun part), but a few have safety caps so the page doesn't freeze. */
+const HARD = {
+  popSize: [2, 300], elites: [0, 100], mutationRate: [0, 1], memoryKeep: [0, 0.99], simSpeed: [1, 200],
+  stepCount: [1, 60], gapCount: [1, 40], blockCount: [1, 400], corridorLength: [3, 2000], corridorWidth: [0.8, 200],
+  jointLimitDeg: [1, 180], timeLimit: [1, 3600], curiosityFade: [1, 100000], wheelFade: [0, 100000],
+};
+const INT_KEYS = new Set(['popSize', 'elites', 'simSpeed', 'stepCount', 'gapCount', 'blockCount', 'curiosityFade', 'wheelFade']);
+function cleanNum(k, v) {
+  const s = SCHEMA_BY[k], [lo, hi] = HARD[k] || [s.min, Infinity];
+  v = clamp(v, lo, hi);
+  return INT_KEYS.has(k) ? Math.round(v) : v;
+}
+function syncPair(src, v) { // keep the slider and the textbox showing the same value
+  for (const el of src.parentElement.querySelectorAll(`[data-s="${src.dataset.s}"]`)) if (el !== src) el.value = el.type === 'number' ? +Number(v).toFixed(3) : v;
+}
 $('setBody').addEventListener('input', e => {
   const k = e.target.dataset.s; if (!k) return;
   const s = SCHEMA_BY[k];
-  const v = s.type === 'toggle' ? e.target.checked : s.type === 'range' ? parseFloat(e.target.value) : e.target.value;
-  if (s.type === 'range') e.target.nextElementSibling.textContent = fmt(v, s.step);
-  if (s.heavy && s.type === 'range') return; // applied on release
-  S[k] = v; applySetting(k);
+  if (s.type === 'range') {
+    if (e.target.type === 'number') return; // typed values apply when you press Enter / leave the box
+    const v = parseFloat(e.target.value);
+    syncPair(e.target, v);
+    if (s.heavy) return; // applied on release
+    S[k] = v; applySetting(k);
+    return;
+  }
+  S[k] = s.type === 'toggle' ? e.target.checked : e.target.value;
+  applySetting(k);
 });
 $('setBody').addEventListener('change', e => {
   const k = e.target.dataset.s; if (!k) return;
   const s = SCHEMA_BY[k];
-  if (!(s.heavy && s.type === 'range')) return;
-  S[k] = parseFloat(e.target.value); applySetting(k);
+  if (s.type !== 'range') return;
+  let v = parseFloat(e.target.value);
+  if (!Number.isFinite(v)) { e.target.value = S[k]; return; }
+  if (e.target.type === 'number') { v = cleanNum(k, v); e.target.value = v; }
+  else if (!s.heavy) return; // light sliders already applied while dragging
+  syncPair(e.target, v);
+  S[k] = v; applySetting(k);
 });
 $('setDefaults').onclick = () => {
   setDefaults();
@@ -1430,11 +1458,11 @@ const FOOT_OPTS = [['none', 'None'], ['ball', 'Ball'], ['pad', 'Flat pad']];
 const SOCKET_OPTS = Object.keys(SOCKETS).map(k => [k, k.replace('-', ' ')]);
 
 function edRange(key, label, val, min, max, step) {
-  return `<div class="set"><span>${label}</span><input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${val}"><span class="val">${val}</span></div>`;
+  return `<div class="set"><span>${label}</span><input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${val}"><input type="number" class="num" data-k="${key}" step="any" value="${val}"></div>`;
 }
 function limbCard(L, i) {
   const sel = (f, opts) => `<select data-k="l-${i}-${f}">${opts.map(([v, t]) => `<option value="${v}" ${L[f] === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
-  const rng = (f, min, max, st) => `<div class="rv"><input type="range" data-k="l-${i}-${f}" min="${min}" max="${max}" step="${st}" value="${L[f]}"><span class="val">${L[f]}</span></div>`;
+  const rng = (f, min, max, st) => `<div class="rv"><input type="range" data-k="l-${i}-${f}" min="${min}" max="${max}" step="${st}" value="${L[f]}"><input type="number" class="num" data-k="l-${i}-${f}" step="any" value="${L[f]}"></div>`;
   return `<div class="limb"><div class="top"><span>Limb ${i + 1}</span><span><button data-act="mirror" data-l="${i}">⇋ Mirror</button><button data-act="del" data-l="${i}">✕</button></span></div>
   <div class="grid">
     <span>Attach at</span>${sel('socket', SOCKET_OPTS)}
@@ -1513,11 +1541,17 @@ function closeEditor(apply) {
 }
 $('edBody').addEventListener('input', e => {
   const k = e.target.dataset.k; if (!k || !workDesign) return;
-  const v = e.target.type === 'range' ? parseFloat(e.target.value) : e.target.value;
   const parts = k.split('-');
+  let v = e.target.value;
+  if (e.target.type === 'range' || e.target.type === 'number') {
+    v = parseFloat(v);
+    if (!Number.isFinite(v)) return;
+    // typed sizes can go past the slider; keep them physically possible
+    v = parts[2] === 'segs' ? clamp(Math.round(v), 1, 12) : clamp(v, 0.02, 20);
+    for (const el of e.target.parentElement.querySelectorAll(`[data-k="${k}"]`)) if (el !== e.target) el.value = v;
+  }
   if (parts[0] === 't') workDesign.torso[parts[1]] = v;
   else workDesign.limbs[+parts[1]][parts[2]] = v;
-  if (e.target.type === 'range' && e.target.nextElementSibling) e.target.nextElementSibling.textContent = v;
   rebuildPreview();
 });
 $('edBody').addEventListener('change', e => {

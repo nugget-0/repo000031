@@ -117,6 +117,9 @@ import * as CANNON from 'cannon-es';
 const DT = 1 / 60;        // physics step
 const HID = 16;           // hidden neurons in each brain
 const BASE_IN = 14;       // brain inputs before the per-joint ones
+const SETTLE = 0.6;       // seconds with joints locked after spawning, so they land on their feet
+const RAMP = 0.8;         // then muscles fade in over this long instead of yanking at full power
+let motorCorr = -1;       // learns which way the joint motors turn (used by joint limits)
 const SAVE_KEY = 'repo000031-nugget-evolve-v1';
 const $ = id => document.getElementById(id);
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -538,6 +541,7 @@ class Creature {
     this.hid = new Float32Array(HID);
     this.out = new Float32Array(J);
     this.ang = new Float32Array(J);
+    this.sp = new Float32Array(J);
     this.reset();
   }
   get torso() { return this.bodies[0]; }
@@ -555,7 +559,7 @@ class Creature {
     this.alive = true; this.ended = ''; this.steps = 0; this.energy = 0;
     this.novelty = new Set(); this.finished = false; this.finishTime = 0; this.glitched = false;
     this.flipT = 0; this.progX = 0; this.progT = 0; this.distX = 0; this.maxX = 0;
-    this.out.fill(0);
+    this.out.fill(0); this.sp.fill(0); this.ang.fill(0);
   }
   dispose() {
     for (const k of this.cons) world.removeConstraint(k);
@@ -603,6 +607,11 @@ function think(c) {
     A.quaternion.vmult(jd.axisV, _ax);
     _ra.cross(_rb, _cr);
     const a = Math.atan2(_cr.dot(_ax), _ra.dot(_rb));
+    if (c.steps > 0) { // how did last step's motor speed actually move this joint?
+      let d = a - c.ang[j];
+      if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
+      motorCorr = clamp(motorCorr + c.sp[j] * d, -1e6, 1e6);
+    }
     c.ang[j] = a;
     inp[BASE_IN + j] = a / Math.PI;
     inp[BASE_IN + J + j] = c.out[j];
@@ -626,17 +635,21 @@ function think(c) {
 
   // muscles
   const lim = S.jointLimitDeg * Math.PI / 180;
+  const t = c.steps * DT;
+  const power = clamp((t - SETTLE) / RAMP, 0, 1); // 0 = joints locked while landing
+  const dirSign = motorCorr <= 0 ? 1 : -1;         // +1 means positive speed lowers the angle
   let e = 0;
   for (let j = 0; j < J; j++) {
-    let sp = out[j] * S.motorSpeed;
+    let s = out[j] * S.motorSpeed * power * dirSign; // in "lowers the angle" units
     const a = c.ang[j];
     if (S.jointLimits) {
-      // positive motor speed lowers the measured angle, so push back past the limit
-      if (a > lim) sp = Math.max(sp, (a - lim) * 12);
-      else if (a < -lim) sp = Math.min(sp, (a + lim) * 12);
+      if (a > lim) s = Math.max(s, (a - lim) * 12);
+      else if (a < -lim) s = Math.min(s, (a + lim) * 12);
     }
+    const sp = s * dirSign;
     c.cons[j].setMotorSpeed(sp);
-    e += Math.abs(out[j]);
+    c.sp[j] = sp;
+    e += Math.abs(out[j]) * power;
   }
   c.energy += J ? e / J : 0;
 }

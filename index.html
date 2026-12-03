@@ -140,6 +140,12 @@ const SCHEMA = [
   { g: 'Anti-cheat', key: 'jointLimits', type: 'toggle', label: 'Joint limits (no spinning)', def: true },
   { g: 'Anti-cheat', key: 'jointLimitDeg', type: 'range', label: 'Joint limit (°)', min: 20, max: 175, step: 5, def: 80 },
 
+  { g: 'Helpers', key: 'getUp', type: 'toggle', label: 'Help them get back up', def: true },
+  { g: 'Helpers', key: 'getUpDelay', type: 'range', label: 'Get up after lying (s)', min: 0.3, max: 5, step: 0.1, def: 1 },
+  { g: 'Helpers', key: 'trainingWheels', type: 'toggle', label: 'Training wheels (balance)', def: true },
+  { g: 'Helpers', key: 'wheelStrength', type: 'range', label: 'Training wheels strength', min: 0, max: 3, step: 0.1, def: 1 },
+  { g: 'Helpers', key: 'wheelFade', type: 'range', label: 'Wheels fade over (gens, 0 = never)', min: 0, max: 200, step: 1, def: 40 },
+
   { g: 'Rewards', key: 'distReward', type: 'toggle', label: 'Distance reward', def: true },
   { g: 'Rewards', key: 'finishBonus', type: 'toggle', label: 'Finish-line bonus', def: true },
   { g: 'Rewards', key: 'speedBonus', type: 'toggle', label: 'Speed bonus', def: true },
@@ -177,6 +183,7 @@ const SCHEMA_BY = Object.fromEntries(SCHEMA.map(s => [s.key, s]));
 const GROUP_NOTES = {
   'Phase': 'Auto starts with no goal: creatures are only rewarded for trying new things with their body. The goal (reach the finish) fades in as curiosity fades out.',
   'Anti-cheat': 'Turn these off to see what glitches and exploits they find.',
+  'Helpers': 'Get-up gently rolls a fallen creature back onto its feet. Training wheels add a soft balancing push that fades away as they get better, so they learn to balance on their own.',
   'Evolution': 'Changing population size rebuilds the creatures.',
   'World': 'Changing the world restarts the current attempt.',
 };
@@ -265,7 +272,7 @@ function blueprint(d) {
       minY = Math.min(minY, pt.foot.type === 'ball' ? fy - pt.foot.r : fy - pt.foot.he[1]);
     }
   }
-  return { parts, joints, J: joints.length, spawnY: -minY + 0.06 };
+  return { parts, joints, J: joints.length, spawnY: -minY + 0.06, totalMass: parts.reduce((s, p) => s + p.mass, 0) };
 }
 
 /* ---------------- brains (tiny neural nets) ---------------- */
@@ -558,7 +565,7 @@ class Creature {
     for (const c of this.cons) c.setMotorSpeed(0);
     this.alive = true; this.ended = ''; this.steps = 0; this.energy = 0;
     this.novelty = new Set(); this.finished = false; this.finishTime = 0; this.glitched = false;
-    this.flipT = 0; this.progX = 0; this.progT = 0; this.distX = 0; this.maxX = 0;
+    this.flipT = 0; this.downT = 0; this.gettingUp = false; this.getUps = 0; this.progX = 0; this.progT = 0; this.distX = 0; this.maxX = 0;
     this.out.fill(0); this.sp.fill(0); this.ang.fill(0);
   }
   dispose() {
@@ -652,6 +659,31 @@ function think(c) {
     e += Math.abs(out[j]) * power;
   }
   c.energy += J ? e / J : 0;
+  helpers(c);
+}
+
+/* Righting torque on the body block: turns "up" back toward the sky. */
+function righten(tb, K, D) {
+  let ax = -_up.z, az = _up.x;
+  if (_up.y < -0.9 && Math.abs(ax) + Math.abs(az) < 0.2) ax = 1; // fully upside down: pick a side to roll
+  tb.torque.x += ax * K - tb.angularVelocity.x * D;
+  tb.torque.z += az * K - tb.angularVelocity.z * D;
+}
+function helpers(c) {
+  const tb = c.torso, m = bp.totalMass;
+  if (S.trainingWheels) {
+    const w = S.wheelStrength * (S.wheelFade > 0 ? Math.max(0, 1 - gen / S.wheelFade) : 1);
+    if (w > 0) righten(tb, w * 6 * m, w * 1.2 * m);
+  }
+  if (!S.getUp) { c.gettingUp = false; return; }
+  if (c.gettingUp) {
+    righten(tb, 30 * m, 4 * m);
+    tb.force.y += m * S.gravity * 0.7; // lift a bit so legs can swing under
+    if (_up.y > 0.85) { c.gettingUp = false; c.downT = 0; }
+  } else if (_up.y < 0.4 && c.steps * DT > SETTLE) {
+    c.downT += DT;
+    if (c.downT > S.getUpDelay) { c.gettingUp = true; c.getUps++; }
+  } else c.downT = 0;
 }
 
 function noveltyKey(c) {
@@ -692,7 +724,7 @@ function post(c) {
   }
   if (p.x >= S.corridorLength) { c.finished = true; c.finishTime = t; return endC(c, 'finished'); }
   if (p.y < -3) return endC(c, 'fell');
-  if (_up.y < -0.3) { c.flipT += DT; if (S.flipEnd && c.flipT > 1.5) return endC(c, 'flipped'); }
+  if (_up.y < -0.3) { c.flipT += DT; if (S.flipEnd && !S.getUp && c.flipT > 1.5) return endC(c, 'flipped'); }
   else c.flipT = 0;
   if (S.stuckEnd && t - c.progT > S.stuckTime) return endC(c, 'stuck');
 }

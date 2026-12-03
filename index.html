@@ -20,9 +20,9 @@ button{font:inherit;font-size:14px;color:var(--fg);background:var(--bg);border:1
 button:hover{border-color:var(--acc)}
 button.on{background:var(--acc);color:#111;border-color:var(--acc)}
 .drawer{position:fixed;top:0;bottom:0;width:min(350px,94vw);background:var(--bg);backdrop-filter:blur(8px);border:1px solid var(--line);overflow-y:auto;padding:14px;transition:transform .25s;z-index:5}
-#settings{right:0;transform:translateX(105%)}
+#settings,#achPanel{right:0;transform:translateX(105%)}
 #editor{left:0;transform:translateX(-105%)}
-#settings.open,#editor.open{transform:none}
+#settings.open,#editor.open,#achPanel.open{transform:none}
 .drawer h2{font-size:17px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
 .drawer h2 button{min-height:34px;padding:4px 10px}
 details{border-top:1px solid var(--line);padding:4px 0}
@@ -48,6 +48,18 @@ select{font:inherit;font-size:13px;background:#1b1f2b;color:var(--fg);border:1px
 .wide{width:100%;margin:6px 0}
 .actions{display:flex;gap:8px;position:sticky;bottom:-14px;background:var(--bg);padding:10px 0 14px}
 .actions button{flex:1}
+#toasts{position:fixed;left:50%;top:66px;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;align-items:center;z-index:6;pointer-events:none}
+.toast{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:14px;display:flex;gap:8px;align-items:center;animation:pop .25s ease-out;white-space:nowrap;transition:opacity .4s}
+.toast.new{border-color:var(--acc);box-shadow:0 0 16px rgba(255,200,61,.55)}
+.toast .dot{width:12px;height:12px;border-radius:50%;flex:none}
+.toast.out{opacity:0}
+@keyframes pop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
+.ach{display:flex;gap:10px;align-items:center;padding:8px;border-radius:10px;margin:6px 0;background:rgba(255,255,255,.04)}
+.ach.locked{opacity:.45;filter:grayscale(1)}
+.ach .ic{font-size:26px;width:34px;text-align:center;flex:none}
+.ach b{display:block;font-size:14px}
+.ach small{color:var(--mut);font-size:12px;display:block}
+.ach .pts{margin-left:auto;font-size:12px;color:var(--acc);white-space:nowrap}
 #touchCam,#camHint{display:none}
 #touchCam.show,#camHint.show{display:block}
 #camHint{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:7px 12px;font-size:12px;color:var(--mut);pointer-events:none;white-space:nowrap}
@@ -56,8 +68,8 @@ select{font:inherit;font-size:13px;background:#1b1f2b;color:var(--fg);border:1px
 #tBtns{position:fixed;right:18px;bottom:24px;display:flex;flex-direction:column;gap:8px;z-index:3}
 #tBtns button{width:76px;height:54px;touch-action:none;user-select:none;-webkit-user-select:none}
 @media (max-width:700px){
-  #settings,#editor{top:auto;height:58vh;width:100%;left:0;right:0;border-radius:16px 16px 0 0;transform:translateY(105%)}
-  #settings.open,#editor.open{transform:none}
+  #settings,#editor,#achPanel{top:auto;height:58vh;width:100%;left:0;right:0;border-radius:16px 16px 0 0;transform:translateY(105%)}
+  #settings.open,#editor.open,#achPanel.open{transform:none}
   #hud{font-size:11px;width:190px;padding:8px}
   #chart{height:46px}
   button{font-size:13px;padding:7px 9px;min-height:36px}
@@ -76,6 +88,7 @@ select{font:inherit;font-size:13px;background:#1b1f2b;color:var(--fg);border:1px
   <div class="row"><span>Leader</span><b id="hLead">–</b></div>
   <div class="row"><span>Last gen best</span><b id="hLast">–</b></div>
   <div class="row"><span>Record</span><b id="hRec">–</b></div>
+  <div class="row"><span>Achievements</span><b id="hAch">0</b></div>
   <canvas id="chart" width="260" height="70"></canvas>
   <div id="hNote" class="note"></div>
 </div>
@@ -86,6 +99,7 @@ select{font:inherit;font-size:13px;background:#1b1f2b;color:var(--fg);border:1px
   <button id="bNext">⏭ Next gen</button>
   <button id="bWatch">👁 Watch best</button>
   <button id="bBody">🦴 Body</button>
+  <button id="bAch">🏆 Achievements</button>
   <button id="bSet">⚙ Settings</button>
   <button id="bReset">↺ Reset</button>
 </div>
@@ -98,6 +112,15 @@ select{font:inherit;font-size:13px;background:#1b1f2b;color:var(--fg);border:1px
     <button id="tDown">▼ Down</button>
     <button id="tSprint">⚡ Fast</button>
   </div>
+</div>
+
+<div id="toasts"></div>
+
+<div id="achPanel" class="drawer">
+  <h2>Achievements <button id="achClose">✕</button></h2>
+  <div class="note">Bots earn these during a run. Each one also gives bonus points for evolution (change it in Settings › Achievements).</div>
+  <div id="achList"></div>
+  <button id="achReset" class="wide">Reset achievement history</button>
 </div>
 
 <div id="settings" class="drawer">
@@ -186,6 +209,12 @@ const SCHEMA = [
   { g: 'Evolution', key: 'mutationSize', type: 'range', label: 'Mutation size', min: 0.01, max: 2, step: 0.01, def: 0.35 },
   { g: 'Evolution', key: 'elites', type: 'range', label: 'Best kept unchanged', min: 0, max: 10, step: 1, def: 3 },
   { g: 'Evolution', key: 'crossover', type: 'toggle', label: 'Mix two parents', def: true },
+
+  { g: 'Achievements', key: 'achRewards', type: 'toggle', label: 'Reward achievements', def: true },
+  { g: 'Achievements', key: 'achStrength', type: 'range', label: 'Achievement reward size', min: 0, max: 3, step: 0.1, def: 1 },
+  { g: 'Achievements', key: 'achPopups', type: 'select', label: 'Popups', def: 'all',
+    opts: [['all', 'First of each, every gen'], ['new', 'Only brand-new unlocks'], ['off', 'Off']] },
+  { g: 'Achievements', key: 'achLabels', type: 'toggle', label: 'Labels above bots', def: true },
 
   { g: 'Speed', key: 'simSpeed', type: 'range', label: 'Sim speed (x)', min: 1, max: 20, step: 1, def: 1 },
   { g: 'Speed', key: 'turbo', type: 'toggle', label: 'Turbo (max speed)', def: false },
@@ -370,6 +399,7 @@ let gen = 0, history = [], record = 0, lastBest = 0, champion = null, lastNote =
 let genomes = [];
 let memory = new Map();   // shared curiosity: how often the whole population has been in each pose/spot
 let genSeen = new Map();  // same, but just this generation
+let achStats = (save && save.achStats) || {}; // id -> { first: gen, count }
 if (save) {
   const size = genomeSize(bp.J);
   if (save.champion && save.champion.length === size) champion = Float32Array.from(save.champion);
@@ -506,6 +536,13 @@ function spawnLayout(n, W) {
   return out;
 }
 
+let hillInfo = null;
+function groundY(x) { // floor + hill height under x
+  let h = floorHeight(x);
+  if (hillInfo) { const { r0, len, peak } = hillInfo, dx = Math.abs(x - (r0 + len)); if (dx < len) h += peak * (1 - dx / len); }
+  return h;
+}
+
 function buildWorld() {
   for (const b of staticBodies) world.removeBody(b);
   staticBodies = [];
@@ -537,8 +574,10 @@ function buildWorld() {
   }
 
   // hill: up slope then down slope
+  hillInfo = null;
   if (S.ramp) {
     const r0 = 0.72 * L, len = Math.min(3, L * 0.1) * Math.max(1, S.hillHeight / 0.6), peak = S.hillHeight, base = floorHeight(r0);
+    hillInfo = { r0, len, peak, base };
     const a = Math.atan2(peak, len), s = Math.hypot(len, peak), th = 0.1;
     addStatic([s / 2, th, W / 2], [r0 + len / 2 + th * Math.sin(a), base + peak / 2 - th * Math.cos(a), 0], rampMat, a);
     addStatic([s / 2, th, W / 2], [r0 + 1.5 * len - th * Math.sin(a), base + peak / 2 - th * Math.cos(a), 0], rampMat, -a);
@@ -629,7 +668,11 @@ class Creature {
   constructor(genome, idx, n) {
     this.genome = genome;
     this.bodies = []; this.cons = []; this.meshes = [];
-    const col = watchMode ? new THREE.Color(0xffc83d) : new THREE.Color().setHSL(idx / Math.max(1, n), 0.7, 0.55);
+    const hue = idx / Math.max(1, n);
+    const col = watchMode ? new THREE.Color(0xffc83d) : new THREE.Color().setHSL(hue, 0.7, 0.55);
+    const NAMES = ['Red', 'Orange', 'Yellow', 'Lime', 'Green', 'Mint', 'Teal', 'Cyan', 'Blue', 'Indigo', 'Purple', 'Pink'];
+    this.name = watchMode ? 'The champion' : `${NAMES[Math.floor(hue * 12) % 12]} (#${idx + 1})`;
+    this.css = '#' + col.getHexString();
     this.mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.1, transparent: true });
     this.eyeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, transparent: true });
     this.pupilMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.3, transparent: true });
@@ -694,6 +737,7 @@ class Creature {
     });
     for (const c of this.cons) c.setMotorSpeed(0);
     this.alive = true; this.ended = ''; this.steps = 0; this.energy = 0;
+    this.ach = new Set(); this.achPts = 0; this.rotX = 0; this.rotY = 0; this.rotZ = 0; this.wasDown = false; this.helpedSinceDown = false;
     this.novelty = new Set(); this.novScore = 0; this.finished = false; this.finishTime = 0; this.glitched = false;
     this.flipT = 0; this.downT = 0; this.gettingUp = false; this.getUps = 0; this.progX = this.sx; this.progT = 0; this.distX = 0; this.maxX = this.sx;
     this.out.fill(0); this.sp.fill(0); this.ang.fill(0);
@@ -804,6 +848,113 @@ function think(c) {
   helpers(c);
 }
 
+/* ---------------- achievements ---------------- */
+const ACH = [
+  { id: 'steps', icon: '👣', name: 'First Steps', desc: 'Move 1 m forward', pts: 1 },
+  { id: 'half', icon: '🏃', name: 'Halfway There', desc: 'Get halfway down the corridor', pts: 4 },
+  { id: 'finish', icon: '🏁', name: 'Finisher', desc: 'Cross the finish line', pts: 6 },
+  { id: 'speed', icon: '⚡', name: 'Speedrunner', desc: 'Finish averaging over 1.5 m/s', pts: 6 },
+  { id: 'backflip', icon: '🤸', name: 'Backflip', desc: 'Do a full backflip and land upright', pts: 3 },
+  { id: 'frontflip', icon: '🔄', name: 'Frontflip', desc: 'Do a full frontflip and land upright', pts: 3 },
+  { id: 'roll', icon: '🌀', name: 'Barrel Roll', desc: 'Roll all the way sideways and land upright', pts: 2 },
+  { id: 'spin', icon: '🌪️', name: 'Beyblade', desc: 'Spin around twice', pts: 1 },
+  { id: 'air', icon: '🦘', name: 'Big Air', desc: 'Get the body 1.2 m higher than standing', pts: 2 },
+  { id: 'rocket', icon: '🚀', name: 'Rocket', desc: 'Move faster than 7 m/s', pts: 1 },
+  { id: 'comeback', icon: '💪', name: 'Comeback', desc: 'Get back up after falling, with no help', pts: 4 },
+  { id: 'gap', icon: '🕳️', name: 'Gap Jumper', desc: 'Get past a gap in the floor', pts: 4 },
+  { id: 'stairs', icon: '🪜', name: 'Stair Master', desc: 'Climb all the steps', pts: 4 },
+  { id: 'summit', icon: '⛰️', name: 'Summit', desc: 'Reach the top of the hill', pts: 4 },
+  { id: 'ice', icon: '⛸️', name: 'Ice Skater', desc: 'Make it across an ice patch', pts: 3 },
+  { id: 'marathon', icon: '🔋', name: 'Marathon', desc: 'Still going at the time limit, 1 m+ from start', pts: 1 },
+  { id: 'moonwalk', icon: '🕺', name: 'Moonwalker', desc: 'Go 2 m backwards (no points, just style)', pts: 0 },
+];
+const ACH_BY = Object.fromEntries(ACH.map(a => [a.id, a]));
+let genAchCount = {};
+const achLabels = [];
+
+function award(c, id) {
+  if (c.ach.has(id) || c.glitched) return;
+  const a = ACH_BY[id];
+  c.ach.add(id); c.achPts += a.pts;
+  const st = achStats[id] || (achStats[id] = { first: null, count: 0 });
+  const isNew = st.first === null;
+  if (!watchMode) { st.count++; if (isNew) { st.first = gen + 1; saveSoon(); } }
+  genAchCount[id] = (genAchCount[id] || 0) + 1;
+  if (S.achPopups === 'all' ? genAchCount[id] === 1 : S.achPopups === 'new' && isNew && !watchMode) toast(a, c, isNew && !watchMode);
+  if (S.achLabels && achLabels.length < 14 && (c === leader || S.ghosts || watchMode)) floatLabel(c, `${a.icon} ${a.name}`);
+  if ($('achPanel').classList.contains('open')) renderAch();
+}
+
+function checkAch(c, t) {
+  const tb = c.torso, p = tb.position, w = tb.angularVelocity, v = tb.velocity, d = p.x - c.sx, TAU = Math.PI * 2;
+  if (!c.gettingUp) { c.rotX += w.x * DT; c.rotY += w.y * DT; c.rotZ += w.z * DT; }
+  if (_up.y > 0.7) { // flips only count once it lands upright
+    if (c.rotZ >= TAU) { award(c, 'backflip'); c.rotZ -= TAU; }
+    else if (c.rotZ <= -TAU) { award(c, 'frontflip'); c.rotZ += TAU; }
+    if (Math.abs(c.rotX) >= TAU) { award(c, 'roll'); c.rotX -= Math.sign(c.rotX) * TAU; }
+  }
+  if (Math.abs(c.rotY) >= 2 * TAU) { award(c, 'spin'); c.rotY = 0; }
+  if (d >= 1) award(c, 'steps');
+  if (d >= S.corridorLength / 2) award(c, 'half');
+  if (d <= -2) award(c, 'moonwalk');
+  if (t > SETTLE && p.y - groundY(p.x) > bp.spawnY + 1.2) award(c, 'air');
+  if (v.x * v.x + v.z * v.z > 49) award(c, 'rocket');
+  if (_up.y < -0.2) { if (!c.wasDown) { c.wasDown = true; c.helpedSinceDown = false; } }
+  else if (c.wasDown && _up.y > 0.8) { if (!c.helpedSinceDown) award(c, 'comeback'); c.wasDown = false; }
+  if (c.steps % 10 === 0) {
+    if (S.gaps) for (const g of gapRanges()) if (c.sx < g[0] && p.x > g[1] + 0.3 && p.y > -0.5) { award(c, 'gap'); break; }
+    if (S.steps) { const xs = stepXs(); if (xs.length && p.x > xs[xs.length - 1] + 0.3 && p.y > floorHeight(p.x)) award(c, 'stairs'); }
+    if (hillInfo && Math.abs(p.x - (hillInfo.r0 + hillInfo.len)) < 0.6 && p.y > hillInfo.base + hillInfo.peak) award(c, 'summit');
+    if (S.ice) for (const [a, b] of iceRanges()) if (c.sx < a && p.x > b) { award(c, 'ice'); break; }
+  }
+}
+
+function toast(a, c, isNew) {
+  const box = $('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast' + (isNew ? ' new' : '');
+  el.innerHTML = `<span class="dot" style="background:${c.css}"></span><span>${a.icon} ${isNew ? '<b>NEW!</b> ' : ''}${c.name} got <b>${a.name}</b></span>`;
+  box.appendChild(el);
+  while (box.children.length > 4) box.firstChild.remove();
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, isNew ? 4000 : 2600);
+}
+
+function floatLabel(c, txt) {
+  const cv = document.createElement('canvas'), x = cv.getContext('2d');
+  x.font = 'bold 44px system-ui,sans-serif';
+  cv.width = Math.ceil(x.measureText(txt).width) + 36; cv.height = 64;
+  x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(0, 0, cv.width, cv.height);
+  x.font = 'bold 44px system-ui,sans-serif'; x.fillStyle = '#ffc83d'; x.textBaseline = 'middle';
+  x.fillText(txt, 18, 34);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sp.scale.set(0.3 * cv.width / cv.height, 0.3, 1);
+  sp.renderOrder = 10;
+  scene.add(sp);
+  achLabels.push({ sp, c, born: performance.now() });
+}
+function updateLabels() {
+  const now = performance.now();
+  for (let i = achLabels.length - 1; i >= 0; i--) {
+    const L = achLabels[i], age = (now - L.born) / 1000, p = L.c.torso.position;
+    if (age > 2.4 || !Number.isFinite(p.x)) {
+      scene.remove(L.sp); L.sp.material.map.dispose(); L.sp.material.dispose();
+      achLabels.splice(i, 1); continue;
+    }
+    L.sp.position.set(p.x, p.y + 0.7 + age * 0.25, p.z);
+    L.sp.material.opacity = Math.min(1, (2.4 - age) * 2);
+    L.sp.visible = !editing;
+  }
+}
+
+function renderAch() {
+  const got = ACH.filter(a => achStats[a.id] && achStats[a.id].first !== null).length;
+  $('achList').innerHTML = `<div class="note">Unlocked ${got} / ${ACH.length}</div>` + ACH.map(a => {
+    const st = achStats[a.id], on = st && st.first !== null;
+    return `<div class="ach ${on ? '' : 'locked'}"><span class="ic">${a.icon}</span><span><b>${a.name}</b><small>${a.desc}</small>${on ? `<small>First: gen ${st.first} · done ${st.count}×</small>` : ''}</span><span class="pts">+${a.pts}</span></div>`;
+  }).join('');
+}
+
 /* Righting torque on the body block: turns "up" back toward the sky. */
 function righten(tb, K, D) {
   let ax = -_up.z, az = _up.x;
@@ -824,7 +975,7 @@ function helpers(c) {
     if (_up.y > 0.85) { c.gettingUp = false; c.downT = 0; }
   } else if (_up.y < 0.4 && c.steps * DT > SETTLE) {
     c.downT += DT;
-    if (c.downT > S.getUpDelay) { c.gettingUp = true; c.getUps++; }
+    if (c.downT > S.getUpDelay) { c.gettingUp = true; c.getUps++; c.helpedSinceDown = true; }
   } else c.downT = 0;
 }
 
@@ -840,6 +991,7 @@ function endC(c, why) {
   c.alive = false; c.ended = why;
   const x = c.torso.position.x;
   c.distX = Number.isFinite(x) ? x - c.sx : 0;
+  if (why === 'time' && S.timeLimitOn && c.distX >= 1 && !watchMode) award(c, 'marathon');
   for (const k of c.cons) k.setMotorSpeed(0);
   for (const b of c.bodies) { b.allowSleep = true; b.sleep(); }
 }
@@ -858,6 +1010,7 @@ function post(c) {
   tb.quaternion.vmult(UPV, _up);
   const t = c.steps * DT;
   if (p.x > c.maxX) c.maxX = p.x;
+  checkAch(c, t);
   if (p.x > c.progX + 0.25) { c.progX = p.x; c.progT = t; }
   if (c.steps % 12 === 0) {
     const k = noveltyKey(c);
@@ -871,7 +1024,12 @@ function post(c) {
       if (v > 0.25 && curW() > 0) c.progT = t; // only truly new stuff counts as "not stuck"
     }
   }
-  if (p.x >= S.corridorLength) { c.finished = true; c.finishTime = t; return endC(c, 'finished'); }
+  if (p.x >= S.corridorLength) {
+    c.finished = true; c.finishTime = t;
+    award(c, 'finish');
+    if ((p.x - c.sx) / Math.max(t, 0.1) > 1.5) award(c, 'speed');
+    return endC(c, 'finished');
+  }
   if (p.y < -3) return endC(c, 'fell');
   if (_up.y < -0.3) { c.flipT += DT; if (S.flipEnd && !S.getUp && c.flipT > 1.5) return endC(c, 'flipped'); }
   else c.flipT = 0;
@@ -889,6 +1047,7 @@ function fitnessOf(c) {
   }
   if (S.energyPenalty) f -= S.energyStrength * 4 * c.energy / Math.max(1, c.steps);
   f += curW() * c.novScore * 0.25;
+  if (S.achRewards) f += S.achStrength * c.achPts;
   return f;
 }
 
@@ -954,7 +1113,7 @@ function updateMemory() {
 }
 
 function restartRun() {
-  genTime = 0; leader = null; genSeen.clear();
+  genTime = 0; leader = null; genSeen.clear(); genAchCount = {};
   const order = creatures.map((_, i) => i);
   if (S.collide) for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
   creatures.forEach((c, i) => {
@@ -997,6 +1156,7 @@ function saveAll() {
   const data = {
     v: 2, settings: { ...S }, design: clone(design), gen, history: history.slice(-300), record, lastBest,
     champion: champion ? champion.slice() : null, genomes: genomes.map(g => g.slice()), memory: new Map(memory),
+    achStats: clone(achStats),
   };
   idb.set('save', data)
     .then(() => { try { localStorage.removeItem(SAVE_KEY); } catch (e) { } })
@@ -1157,6 +1317,7 @@ function updateHUD() {
   $('hLead').textContent = Number.isFinite(lx) ? `${Math.max(0, lx).toFixed(1)} / ${S.corridorLength} m` : '–';
   $('hLast').textContent = gen > 0 ? lastBest.toFixed(1) + ' m' : '–';
   $('hRec').textContent = record > 0 ? record.toFixed(1) + ' m' : '–';
+  $('hAch').textContent = `🏆 ${ACH.filter(a => achStats[a.id] && achStats[a.id].first !== null).length} / ${ACH.length}`;
   $('hNote').textContent = (paused ? '⏸ Paused · ' : '') + lastNote;
 }
 function drawChart() {
@@ -1328,7 +1489,7 @@ function rebuildPreview() {
   scene.add(previewGroup);
 }
 function openEditor() {
-  closeSettings();
+  closeSettings(); closeAch();
   editing = true;
   workDesign = clone(design);
   $('editor').classList.add('open'); $('bBody').classList.add('on');
@@ -1387,9 +1548,25 @@ function closeSettings() { $('settings').classList.remove('open'); $('bSet').cla
 $('bSet').onclick = () => {
   if ($('settings').classList.contains('open')) return closeSettings();
   if (editing) closeEditor(false);
+  closeAch();
   $('settings').classList.add('open'); $('bSet').classList.add('on');
 };
 $('setClose').onclick = closeSettings;
+function closeAch() { $('achPanel').classList.remove('open'); $('bAch').classList.remove('on'); }
+$('bAch').onclick = () => {
+  if ($('achPanel').classList.contains('open')) return closeAch();
+  closeSettings();
+  if (editing) closeEditor(false);
+  renderAch();
+  $('achPanel').classList.add('open'); $('bAch').classList.add('on');
+};
+$('achClose').onclick = closeAch;
+let achResetArm = 0;
+$('achReset').onclick = () => {
+  if (Date.now() - achResetArm > 2500) { achResetArm = Date.now(); $('achReset').textContent = 'Tap again to wipe achievement history'; return; }
+  achResetArm = 0; $('achReset').textContent = 'Reset achievement history';
+  achStats = {}; renderAch(); saveAll();
+};
 $('bBody').onclick = () => editing ? closeEditor(false) : openEditor();
 function togglePause() {
   paused = !paused;
@@ -1442,6 +1619,7 @@ function frame() {
   }
   pickLeader();
   syncMeshes();
+  updateLabels();
   updateCamera();
   if (++frameN % 6 === 0) updateHUD();
   if (chartDirty) { drawChart(); chartDirty = false; }

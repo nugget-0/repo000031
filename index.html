@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Nugget Evolve — creatures learn to walk</title>
+<style>
+:root{--bg:rgba(14,16,24,.86);--fg:#eef1f7;--mut:#9aa3b5;--acc:#ffc83d;--line:rgba(255,255,255,.12)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--fg)}
+#view{display:block;touch-action:none}
+#hud{position:fixed;left:10px;top:10px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;width:250px;backdrop-filter:blur(6px);pointer-events:none}
+#hud h1{font-size:15px;margin:0 0 4px;color:var(--acc)}
+#hud .row{display:flex;justify-content:space-between;gap:10px;line-height:1.55}
+#hud .row b{font-variant-numeric:tabular-nums;font-weight:600}
+#phase{font-size:12px;color:#bfe3ff;margin:2px 0 6px}
+#chart{display:block;margin-top:6px;width:100%;height:70px;background:rgba(255,255,255,.04);border-radius:6px}
+#btns{position:fixed;right:10px;top:10px;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:62vw}
+button{font:inherit;font-size:14px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;cursor:pointer;min-height:40px}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#111;border-color:var(--acc)}
+.drawer{position:fixed;top:0;bottom:0;width:min(350px,94vw);background:var(--bg);backdrop-filter:blur(8px);border:1px solid var(--line);overflow-y:auto;padding:14px;transition:transform .25s;z-index:5}
+#settings{right:0;transform:translateX(105%)}
+#editor{left:0;transform:translateX(-105%)}
+#settings.open,#editor.open{transform:none}
+.drawer h2{font-size:17px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
+.drawer h2 button{min-height:34px;padding:4px 10px}
+details{border-top:1px solid var(--line);padding:4px 0}
+summary{cursor:pointer;font-weight:600;padding:8px 0;color:var(--acc)}
+.set{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;font-size:13px}
+.set>span:first-child{flex:1}
+.set input[type=range]{width:120px}
+.val{width:40px;text-align:right;color:var(--mut);font-variant-numeric:tabular-nums;font-size:12px}
+select{font:inherit;font-size:13px;background:#1b1f2b;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:5px;max-width:170px}
+.sw{position:relative;width:42px;height:24px;flex:none}
+.sw input{opacity:0;width:100%;height:100%;margin:0;position:absolute;cursor:pointer;z-index:1}
+.sw span{position:absolute;inset:0;background:#3a4052;border-radius:12px;transition:.2s}
+.sw span::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
+.sw input:checked+span{background:var(--acc)}
+.sw input:checked+span::after{transform:translateX(18px)}
+.note{font-size:12px;color:var(--mut);margin:4px 0 8px;line-height:1.4}
+.limb{border:1px solid var(--line);border-radius:10px;padding:8px;margin:8px 0;background:rgba(255,255,255,.03)}
+.limb .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:600;font-size:13px}
+.limb .top button{min-height:30px;padding:3px 8px;font-size:12px;margin-left:4px}
+.grid{display:grid;grid-template-columns:auto 1fr;gap:5px 8px;align-items:center;font-size:12px}
+.grid .rv{display:flex;gap:6px;align-items:center}
+.grid .rv input{flex:1;min-width:0}
+.wide{width:100%;margin:6px 0}
+.actions{display:flex;gap:8px;position:sticky;bottom:-14px;background:var(--bg);padding:10px 0 14px}
+.actions button{flex:1}
+@media (max-width:700px){
+  #settings,#editor{top:auto;height:58vh;width:100%;left:0;right:0;border-radius:16px 16px 0 0;transform:translateY(105%)}
+  #settings.open,#editor.open{transform:none}
+  #hud{font-size:11px;width:190px;padding:8px}
+  #chart{height:46px}
+  button{font-size:13px;padding:7px 9px;min-height:36px}
+}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud">
+  <h1>🧬 Nugget Evolve</h1>
+  <div id="phase"></div>
+  <div class="row"><span>Generation</span><b id="hGen">0</b></div>
+  <div class="row"><span>Time</span><b id="hTime">0</b></div>
+  <div class="row"><span>Still going</span><b id="hAlive">0</b></div>
+  <div class="row"><span>Leader</span><b id="hLead">–</b></div>
+  <div class="row"><span>Last gen best</span><b id="hLast">–</b></div>
+  <div class="row"><span>Record</span><b id="hRec">–</b></div>
+  <canvas id="chart" width="260" height="70"></canvas>
+  <div id="hNote" class="note"></div>
+</div>
+
+<div id="btns">
+  <button id="bPause">⏸ Pause</button>
+  <button id="bNext">⏭ Next gen</button>
+  <button id="bWatch">👁 Watch best</button>
+  <button id="bBody">🦴 Body</button>
+  <button id="bSet">⚙ Settings</button>
+  <button id="bReset">↺ Reset</button>
+</div>
+
+<div id="settings" class="drawer">
+  <h2>Settings <button id="setClose">✕</button></h2>
+  <div id="setBody"></div>
+  <button id="setDefaults" class="wide">Reset all settings</button>
+</div>
+
+<div id="editor" class="drawer">
+  <h2>Body editor <button id="edClose">✕</button></h2>
+  <div id="edBody"></div>
+</div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "cannon-es":"https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import * as CANNON from 'cannon-es';
+
+/* =========================================================
+   Nugget Evolve
+   Creatures with bodies you design get a small neural-net
+   brain. Each generation they all try at once; the best
+   brains get copied + mutated (evolution). Early on they're
+   rewarded for curiosity (trying new body poses), later for
+   walking down the corridor to the finish line.
+   ========================================================= */
+
+const DT = 1 / 60;        // physics step
+const HID = 16;           // hidden neurons in each brain
+const BASE_IN = 14;       // brain inputs before the per-joint ones
+const SAVE_KEY = 'repo000031-nugget-evolve-v1';
+const $ = id => document.getElementById(id);
+const clone = o => JSON.parse(JSON.stringify(o));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+/* ---------------- settings (everything is a toggle/slider) ---------------- */
+const SCHEMA = [
+  { g: 'Phase', key: 'phase', type: 'select', label: 'Phase', def: 'auto',
+    opts: [['auto', 'Auto: curious → walk'], ['free', 'Free explore (no goal)'], ['walk', 'Walk challenge only']] },
+
+  { g: 'Anti-cheat', key: 'timeLimitOn', type: 'toggle', label: 'Time limit', def: true },
+  { g: 'Anti-cheat', key: 'timeLimit', type: 'range', label: 'Time limit (s)', min: 5, max: 90, step: 1, def: 20 },
+  { g: 'Anti-cheat', key: 'flipEnd', type: 'toggle', label: 'End if flipped over', def: true },
+  { g: 'Anti-cheat', key: 'stuckEnd', type: 'toggle', label: 'End if stuck', def: true },
+  { g: 'Anti-cheat', key: 'stuckTime', type: 'range', label: 'Stuck after (s)', min: 2, max: 20, step: 0.5, def: 6 },
+  { g: 'Anti-cheat', key: 'glitchCheck', type: 'toggle', label: 'Glitch detection', def: true },
+  { g: 'Anti-cheat', key: 'jointLimits', type: 'toggle', label: 'Joint limits (no spinning)', def: true },
+  { g: 'Anti-cheat', key: 'jointLimitDeg', type: 'range', label: 'Joint limit (°)', min: 20, max: 175, step: 5, def: 80 },
+
+  { g: 'Rewards', key: 'distReward', type: 'toggle', label: 'Distance reward', def: true },
+  { g: 'Rewards', key: 'finishBonus', type: 'toggle', label: 'Finish-line bonus', def: true },
+  { g: 'Rewards', key: 'speedBonus', type: 'toggle', label: 'Speed bonus', def: true },
+  { g: 'Rewards', key: 'energyPenalty', type: 'toggle', label: 'Energy penalty', def: true },
+  { g: 'Rewards', key: 'energyStrength', type: 'range', label: 'Energy penalty strength', min: 0, max: 3, step: 0.1, def: 0.5 },
+  { g: 'Rewards', key: 'curiosity', type: 'toggle', label: 'Curiosity bonus', def: true },
+  { g: 'Rewards', key: 'curiosityStrength', type: 'range', label: 'Curiosity strength', min: 0, max: 3, step: 0.1, def: 1 },
+  { g: 'Rewards', key: 'curiosityFade', type: 'range', label: 'Curiosity fades over (gens)', min: 2, max: 200, step: 1, def: 20 },
+
+  { g: 'Physics', key: 'gravity', type: 'range', label: 'Gravity', min: 0, max: 25, step: 0.1, def: 9.8 },
+  { g: 'Physics', key: 'friction', type: 'range', label: 'Floor friction', min: 0, max: 2, step: 0.05, def: 0.8 },
+  { g: 'Physics', key: 'muscle', type: 'range', label: 'Muscle strength', min: 5, max: 300, step: 5, def: 60 },
+  { g: 'Physics', key: 'motorSpeed', type: 'range', label: 'Muscle speed', min: 1, max: 20, step: 0.5, def: 8 },
+
+  { g: 'Evolution', key: 'popSize', type: 'range', label: 'Population size', min: 2, max: 60, step: 1, def: 24, heavy: true },
+  { g: 'Evolution', key: 'mutationRate', type: 'range', label: 'Mutation rate', min: 0, max: 1, step: 0.01, def: 0.08 },
+  { g: 'Evolution', key: 'mutationSize', type: 'range', label: 'Mutation size', min: 0.01, max: 2, step: 0.01, def: 0.35 },
+  { g: 'Evolution', key: 'elites', type: 'range', label: 'Best kept unchanged', min: 0, max: 10, step: 1, def: 3 },
+  { g: 'Evolution', key: 'crossover', type: 'toggle', label: 'Mix two parents', def: true },
+
+  { g: 'Speed', key: 'simSpeed', type: 'range', label: 'Sim speed (x)', min: 1, max: 20, step: 1, def: 1 },
+  { g: 'Speed', key: 'turbo', type: 'toggle', label: 'Turbo (max speed)', def: false },
+
+  { g: 'World', key: 'corridorLength', type: 'range', label: 'Corridor length (m)', min: 8, max: 100, step: 1, def: 30, heavy: true },
+  { g: 'World', key: 'walls', type: 'toggle', label: 'Corridor walls', def: true },
+  { g: 'World', key: 'steps', type: 'toggle', label: 'Steps', def: false },
+  { g: 'World', key: 'gaps', type: 'toggle', label: 'Gaps in the floor', def: false },
+  { g: 'World', key: 'ramp', type: 'toggle', label: 'Hill / ramp', def: false },
+
+  { g: 'View', key: 'followLeader', type: 'toggle', label: 'Camera follows leader', def: true },
+  { g: 'View', key: 'ghosts', type: 'toggle', label: 'Show other creatures', def: true },
+  { g: 'View', key: 'shadows', type: 'toggle', label: 'Shadows', def: true },
+];
+const SCHEMA_BY = Object.fromEntries(SCHEMA.map(s => [s.key, s]));
+const GROUP_NOTES = {
+  'Phase': 'Auto starts with no goal: creatures are only rewarded for trying new things with their body. The goal (reach the finish) fades in as curiosity fades out.',
+  'Anti-cheat': 'Turn these off to see what glitches and exploits they find.',
+  'Evolution': 'Changing population size rebuilds the creatures.',
+  'World': 'Changing the world restarts the current attempt.',
+};
+const S = {};
+function setDefaults() { for (const s of SCHEMA) S[s.key] = s.def; }
+
+/* ---------------- body designs ---------------- */
+const SOCKETS = {
+  'front-left': [1, -1], 'front-right': [1, 1], 'mid-left': [0, -1], 'mid-right': [0, 1],
+  'back-left': [-1, -1], 'back-right': [-1, 1], 'front': [1, 0], 'back': [-1, 0], 'center': [0, 0],
+};
+const AXES = { pitch: [0, 0, 1], roll: [1, 0, 0], yaw: [0, 1, 0] };
+const leg = (socket, o) => Object.assign({ socket, dir: 'down', segs: 2, len: 0.36, thick: 0.12, hip: 'pitch', knee: 'pitch', foot: 'ball' }, o);
+const PRESETS = {
+  dog: { name: 'Dog (4 legs)', torso: { x: 1.2, y: 0.35, z: 0.6 },
+    limbs: ['front-left', 'front-right', 'back-left', 'back-right'].map(s => leg(s, {})) },
+  biped: { name: 'Biped (2 legs)', torso: { x: 0.5, y: 0.7, z: 0.6 },
+    limbs: ['mid-left', 'mid-right'].map(s => leg(s, { len: 0.42, thick: 0.14, foot: 'pad' })) },
+  bug: { name: 'Bug (6 legs)', torso: { x: 1.2, y: 0.25, z: 0.5 },
+    limbs: ['front-left', 'front-right', 'mid-left', 'mid-right', 'back-left', 'back-right'].map(s => leg(s, { dir: 'out', len: 0.3, thick: 0.09, hip: 'yaw', knee: 'roll' })) },
+  worm: { name: 'Inchworm', torso: { x: 0.5, y: 0.25, z: 0.4 },
+    limbs: [leg('back', { dir: 'back', segs: 4, len: 0.4, thick: 0.25, foot: 'none' })] },
+  tripod: { name: 'Tripod', torso: { x: 0.7, y: 0.3, z: 0.7 },
+    limbs: ['front', 'back-left', 'back-right'].map(s => leg(s, { len: 0.34 })) },
+};
+function presetDesign(k) { const p = clone(PRESETS[k]); delete p.name; return p; }
+
+function randomDesign() {
+  const r = (a, b) => +(a + Math.random() * (b - a)).toFixed(2), pick = a => a[Math.floor(Math.random() * a.length)];
+  const d = { torso: { x: r(0.4, 1.4), y: r(0.2, 0.6), z: r(0.3, 0.9) }, limbs: [] };
+  const rows = ['front', 'mid', 'back'].sort(() => Math.random() - 0.5).slice(0, 1 + Math.floor(Math.random() * 3));
+  for (const row of rows) {
+    const L = { dir: pick(['down', 'down', 'out']), segs: 1 + Math.floor(Math.random() * 3), len: r(0.2, 0.5), thick: r(0.07, 0.18),
+      hip: pick(['pitch', 'pitch', 'roll', 'yaw']), knee: pick(['pitch', 'roll']), foot: pick(['none', 'ball', 'pad']) };
+    d.limbs.push({ ...L, socket: row + '-left' }, { ...L, socket: row + '-right' });
+  }
+  if (Math.random() < 0.4) d.limbs.push(leg('back', { dir: pick(['back', 'up']), segs: 1 + Math.floor(Math.random() * 3), len: r(0.2, 0.4), thick: r(0.06, 0.14), hip: pick(['pitch', 'yaw']), foot: 'none' }));
+  return d;
+}
+
+/* Turn a design into parts (boxes) + joints, positioned relative to the body block. */
+function blueprint(d) {
+  const T = d.torso, hx = T.x / 2, hy = T.y / 2, hz = T.z / 2;
+  const parts = [{ he: [hx, hy, hz], pos: [0, 0, 0], mass: clamp(T.x * T.y * T.z * 14, 1, 10), foot: null }];
+  const joints = [];
+  for (const L of d.limbs) {
+    const [sx, sz] = SOCKETS[L.socket] || [0, 0];
+    let p, dir;
+    switch (L.dir) {
+      case 'up': p = [sx * hx * 0.8, hy, sz * hz * 0.8]; dir = [0, 1, 0]; break;
+      case 'out': { const s = sz >= 0 ? 1 : -1; p = [sx * hx * 0.8, 0, s * hz]; dir = [0, 0, s]; break; }
+      case 'forward': p = [hx, 0, sz * hz * 0.8]; dir = [1, 0, 0]; break;
+      case 'back': p = [-hx, 0, sz * hz * 0.8]; dir = [-1, 0, 0]; break;
+      default: p = [sx * hx * 0.8, -hy, sz * hz * 0.8]; dir = [0, -1, 0];
+    }
+    const ai = dir[0] ? 0 : dir[1] ? 1 : 2;
+    const len = L.len, t = L.thick;
+    let parent = 0, top = p.slice();
+    for (let s = 0; s < L.segs; s++) {
+      const he = [t / 2, t / 2, t / 2]; he[ai] = len / 2;
+      const pos = top.map((v, i) => v + dir[i] * len / 2);
+      let foot = null;
+      if (s === L.segs - 1 && L.foot && L.foot !== 'none') {
+        if (L.foot === 'ball') { const r = t * 0.85; foot = { type: 'ball', r, off: dir.map(v => v * (len / 2 + r * 0.6)) }; }
+        else { const fhe = [t * 1.5, t * 1.5, t * 1.5]; fhe[ai] = 0.035; foot = { type: 'pad', he: fhe, off: dir.map(v => v * (len / 2 + 0.035)) }; }
+      }
+      parts.push({ he, pos, mass: Math.max(0.3, len * t * t * 14), foot });
+      const idx = parts.length - 1;
+      const axis = AXES[s === 0 ? L.hip : L.knee] || AXES.pitch;
+      const ref = axis[0] ? [0, 1, 0] : [1, 0, 0];
+      joints.push({
+        a: parent, b: idx,
+        pivotA: s === 0 ? p.slice() : dir.map(v => v * len / 2),
+        pivotB: dir.map(v => -v * len / 2),
+        axis, axisV: new CANNON.Vec3(...axis), refV: new CANNON.Vec3(...ref),
+      });
+      parent = idx;
+      top = top.map((v, i) => v + dir[i] * len);
+    }
+  }
+  let minY = Infinity;
+  for (const pt of parts) {
+    minY = Math.min(minY, pt.pos[1] - pt.he[1]);
+    if (pt.foot) {
+      const fy = pt.pos[1] + pt.foot.off[1];
+      minY = Math.min(minY, pt.foot.type === 'ball' ? fy - pt.foot.r : fy - pt.foot.he[1]);
+    }
+  }
+  return { parts, joints, J: joints.length, spawnY: -minY + 0.06 };
+}
+
+/* ---------------- brains (tiny neural nets) ---------------- */
+function genomeSize(J) { return HID * (BASE_IN + 2 * J) + J * (HID + 1) + 1; }
+function randomGenome(J) {
+  const nIn = BASE_IN + 2 * J, g = new Float32Array(genomeSize(J));
+  const s1 = 1.6 / Math.sqrt(nIn), s2 = 1.6 / Math.sqrt(HID + 1);
+  let o = 0;
+  for (let i = 0; i < HID * nIn; i++) g[o++] = gauss() * s1;
+  for (let i = 0; i < J * (HID + 1); i++) g[o++] = gauss() * s2;
+  g[o] = gauss(); // rhythm speed gene
+  return g;
+}
+function mutate(g) { for (let i = 0; i < g.length; i++) if (Math.random() < S.mutationRate) g[i] += gauss() * S.mutationSize; }
+
+/* ---------------- load save ---------------- */
+let save = null;
+try { save = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { save = null; }
+setDefaults();
+if (save && save.settings) for (const k in save.settings) if (k in S) S[k] = save.settings[k];
+let design = (save && save.design && save.design.torso && Array.isArray(save.design.limbs)) ? save.design : presetDesign('dog');
+let bp;
+try { bp = blueprint(design); } catch (e) { design = presetDesign('dog'); bp = blueprint(design); }
+
+let gen = 0, history = [], record = 0, lastBest = 0, champion = null, lastNote = 'Gen 1 is starting: watch them flail!';
+let genomes = [];
+if (save) {
+  gen = save.gen || 0; history = save.history || []; record = save.record || 0; lastBest = save.lastBest || 0;
+  const size = genomeSize(bp.J);
+  if (save.champion && save.champion.length === size) champion = Float32Array.from(save.champion);
+  if (Array.isArray(save.genomes) && save.genomes.length && save.genomes.every(g => g.length === size)) genomes = save.genomes.map(g => Float32Array.from(g));
+  if (gen > 0) lastNote = `Welcome back. Continuing from gen ${gen + 1}.`;
+}
+
+/* ---------------- three.js scene ---------------- */
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa8d4ff);
+scene.fog = new THREE.Fog(0xa8d4ff, 35, 130);
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.05, 400);
+camera.position.set(-3.5, 3, 6);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(1, 0.5, 0);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.495;
+
+scene.add(new THREE.HemisphereLight(0xe4f2ff, 0x4a5a3a, 1.4));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.castShadow = S.shadows;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 0.5, far: 40 });
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias = -0.0005;
+scene.add(sun, sun.target);
+
+const farGround = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.MeshStandardMaterial({ color: 0x5d7a4a, roughness: 1 }));
+farGround.rotation.x = -Math.PI / 2; farGround.position.y = -3.2; farGround.receiveShadow = true;
+scene.add(farGround);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ---------------- physics world ---------------- */
+const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -S.gravity, 0) });
+world.broadphase = new CANNON.SAPBroadphase(world);
+world.solver.iterations = 12;
+world.allowSleep = true;
+world.defaultContactMaterial.friction = S.friction;
+world.defaultContactMaterial.restitution = 0;
+
+/* ---------------- corridor ---------------- */
+const floorMat = new THREE.MeshStandardMaterial({ color: 0x4d5566, roughness: 0.9 });
+const wallMat = new THREE.MeshStandardMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.15, roughness: 0.2, depthWrite: false });
+const rampMat = new THREE.MeshStandardMaterial({ color: 0x8a7458, roughness: 0.9 });
+const lineMat = new THREE.MeshBasicMaterial({ color: 0x8892a6 });
+const lineMat5 = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const poleMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+let staticBodies = [], worldGroup = new THREE.Group();
+scene.add(worldGroup);
+
+const stepXs = () => [0.3, 0.38, 0.46].map(f => f * S.corridorLength);
+const gapRanges = () => S.gaps ? [[0.2 * S.corridorLength, 0.2 * S.corridorLength + 0.7], [0.6 * S.corridorLength, 0.6 * S.corridorLength + 0.7]] : [];
+function floorHeight(x) { let h = 0; if (S.steps) for (const sx of stepXs()) if (x >= sx) h += 0.12; return h; }
+
+function textSprite(txt, scale = 0.45, color = '#fff') {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 96;
+  const x = c.getContext('2d');
+  x.fillStyle = 'rgba(0,0,0,.45)'; x.fillRect(0, 0, 256, 96);
+  x.font = 'bold 56px system-ui,sans-serif'; x.fillStyle = color; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(txt, 128, 50);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t }));
+  s.scale.set(scale * 2.67, scale, 1);
+  s.userData.ownMat = true;
+  return s;
+}
+function checkerTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 2;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 2, 2);
+  x.fillStyle = '#111'; x.fillRect(0, 0, 1, 1); x.fillRect(1, 1, 1, 1);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function addStatic(he, pos, mat, ang = 0) {
+  const b = new CANNON.Body({ mass: 0, collisionFilterGroup: 1, collisionFilterMask: 2 });
+  b.addShape(new CANNON.Box(new CANNON.Vec3(...he)));
+  b.position.set(...pos);
+  if (ang) b.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 0, 1), ang);
+  world.addBody(b); staticBodies.push(b);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(he[0] * 2, he[1] * 2, he[2] * 2), mat);
+  m.position.set(...pos); m.rotation.z = ang; m.receiveShadow = true;
+  worldGroup.add(m);
+}
+
+function buildWorld() {
+  for (const b of staticBodies) world.removeBody(b);
+  staticBodies = [];
+  worldGroup.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.userData.ownMat) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); }
+  });
+  scene.remove(worldGroup);
+  worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+
+  const L = S.corridorLength, W = S.walls ? 4 : 24, x0 = -3, x1 = L + 5;
+  const gaps = gapRanges();
+
+  // floor pieces (split at steps and gaps)
+  let pts = [x0, x1];
+  if (S.steps) pts.push(...stepXs());
+  gaps.forEach(g => pts.push(g[0], g[1]));
+  pts = [...new Set(pts.filter(v => v >= x0 && v <= x1))].sort((a, b) => a - b);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (b - a < 1e-3) continue;
+    const mid = (a + b) / 2;
+    if (gaps.some(g => mid > g[0] && mid < g[1])) continue;
+    const h = floorHeight(mid);
+    addStatic([(b - a) / 2, (h + 1) / 2, W / 2], [mid, (h - 1) / 2, 0], floorMat);
+  }
+
+  // hill: up slope then down slope
+  if (S.ramp) {
+    const r0 = 0.72 * L, len = Math.min(3, L * 0.1), peak = 0.45, base = floorHeight(r0);
+    const a = Math.atan2(peak, len), s = Math.hypot(len, peak), th = 0.1;
+    addStatic([s / 2, th, W / 2], [r0 + len / 2 + th * Math.sin(a), base + peak / 2 - th * Math.cos(a), 0], rampMat, a);
+    addStatic([s / 2, th, W / 2], [r0 + 1.5 * len - th * Math.sin(a), base + peak / 2 - th * Math.cos(a), 0], rampMat, -a);
+  }
+
+  // walls
+  if (S.walls) {
+    const lx = (x1 - x0) / 2, cx = (x0 + x1) / 2;
+    addStatic([lx, 1.5, 0.1], [cx, 0.5, W / 2 + 0.1], wallMat);
+    addStatic([lx, 1.5, 0.1], [cx, 0.5, -W / 2 - 0.1], wallMat);
+    addStatic([0.1, 1.5, W / 2 + 0.2], [x0 - 0.1, 0.5, 0], wallMat);
+  }
+
+  // distance lines + labels
+  const lineW = Math.min(W, 4) * 0.98;
+  for (let x = 0; x <= L; x++) {
+    if (gaps.some(g => x > g[0] - 0.02 && x < g[1] + 0.02)) continue;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(x % 5 === 0 ? 0.05 : 0.025, 0.01, lineW), x % 5 === 0 ? lineMat5 : lineMat);
+    m.position.set(x, floorHeight(x + 0.01) + 0.006, 0);
+    worldGroup.add(m);
+    if (x % 5 === 0 && x > 0 && x < L) {
+      const sp = textSprite(x + ' m');
+      sp.position.set(x, floorHeight(x + 0.01) + 0.4, -1.6);
+      worldGroup.add(sp);
+    }
+  }
+
+  // finish line
+  const fh = floorHeight(L - 0.01), fw = Math.min(W, 4);
+  const tex = checkerTexture(); tex.repeat.set(1, fw / 0.6);
+  const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.6, fw), new THREE.MeshStandardMaterial({ map: tex }));
+  fin.userData.ownMat = true;
+  fin.rotation.x = -Math.PI / 2; fin.position.set(L + 0.3, fh + 0.008, 0); fin.receiveShadow = true;
+  worldGroup.add(fin);
+  for (const z of [-fw / 2 + 0.05, fw / 2 - 0.05]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2, 10), poleMat);
+    pole.position.set(L + 0.3, fh + 1.1, z); pole.castShadow = true;
+    worldGroup.add(pole);
+  }
+  const banner = textSprite('FINISH', 0.6, '#ffc83d');
+  banner.position.set(L + 0.3, fh + 2.3, 0);
+  worldGroup.add(banner);
+
+  // start line
+  const start = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.012, fw * 0.98), new THREE.MeshBasicMaterial({ color: 0x5aff8a }));
+  start.userData.ownMat = true;
+  start.position.set(0, 0.007, 0);
+  worldGroup.add(start);
+}
+
+/* ---------------- creatures ---------------- */
+let geoCache = null;
+function buildGeoCache() {
+  if (geoCache) {
+    geoCache.parts.forEach(p => { p.box.dispose(); if (p.foot) p.foot.dispose(); });
+    geoCache.eye.dispose(); geoCache.pupil.dispose();
+  }
+  const T = bp.parts[0].he, er = Math.min(T[1], T[2]) * 0.28;
+  geoCache = {
+    parts: bp.parts.map(p => ({
+      box: new THREE.BoxGeometry(p.he[0] * 2, p.he[1] * 2, p.he[2] * 2),
+      foot: p.foot ? (p.foot.type === 'ball' ? new THREE.SphereGeometry(p.foot.r, 16, 12) : new THREE.BoxGeometry(...p.foot.he.map(v => v * 2))) : null,
+    })),
+    er, eye: new THREE.SphereGeometry(er, 14, 10), pupil: new THREE.SphereGeometry(er * 0.5, 10, 8),
+  };
+}
+
+class Creature {
+  constructor(genome, idx, n) {
+    this.genome = genome;
+    this.bodies = []; this.cons = []; this.meshes = [];
+    const col = watchMode ? new THREE.Color(0xffc83d) : new THREE.Color().setHSL(idx / Math.max(1, n), 0.7, 0.55);
+    this.mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.1, transparent: true });
+    this.eyeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, transparent: true });
+    this.pupilMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.3, transparent: true });
+    this.mats = [this.mat, this.eyeMat, this.pupilMat];
+    this.group = new THREE.Group();
+    scene.add(this.group);
+
+    bp.parts.forEach((p, i) => {
+      const b = new CANNON.Body({ mass: p.mass, allowSleep: false, collisionFilterGroup: 2, collisionFilterMask: 1, linearDamping: 0.01, angularDamping: 0.08 });
+      b.addShape(new CANNON.Box(new CANNON.Vec3(...p.he)));
+      if (p.foot) {
+        const sh = p.foot.type === 'ball' ? new CANNON.Sphere(p.foot.r) : new CANNON.Box(new CANNON.Vec3(...p.foot.he));
+        b.addShape(sh, new CANNON.Vec3(...p.foot.off));
+      }
+      world.addBody(b);
+      this.bodies.push(b);
+
+      const m = new THREE.Mesh(geoCache.parts[i].box, this.mat);
+      if (p.foot) { const fm = new THREE.Mesh(geoCache.parts[i].foot, this.mat); fm.position.set(...p.foot.off); m.add(fm); }
+      if (i === 0) { // googly eyes on the front (+x, toward the finish)
+        const [hx, hy, hz] = p.he, er = geoCache.er;
+        for (const z of [-hz * 0.4, hz * 0.4]) {
+          const e = new THREE.Mesh(geoCache.eye, this.eyeMat); e.position.set(hx, hy * 0.35, z);
+          const pu = new THREE.Mesh(geoCache.pupil, this.pupilMat); pu.position.set(er * 0.65, 0, 0);
+          e.add(pu); m.add(e);
+        }
+      }
+      this.group.add(m);
+      this.meshes.push(m);
+    });
+
+    bp.joints.forEach(j => {
+      const c = new CANNON.HingeConstraint(this.bodies[j.a], this.bodies[j.b], {
+        pivotA: new CANNON.Vec3(...j.pivotA), axisA: new CANNON.Vec3(...j.axis),
+        pivotB: new CANNON.Vec3(...j.pivotB), axisB: new CANNON.Vec3(...j.axis),
+        collideConnected: false,
+      });
+      c.enableMotor(); c.setMotorMaxForce(S.muscle); c.setMotorSpeed(0);
+      world.addConstraint(c);
+      this.cons.push(c);
+    });
+
+    const J = bp.J;
+    this.inp = new Float32Array(BASE_IN + 2 * J);
+    this.hid = new Float32Array(HID);
+    this.out = new Float32Array(J);
+    this.ang = new Float32Array(J);
+    this.reset();
+  }
+  get torso() { return this.bodies[0]; }
+  reset() {
+    this.bodies.forEach((b, i) => {
+      const p = bp.parts[i].pos;
+      b.position.set(p[0], p[1] + bp.spawnY + floorHeight(0), p[2]);
+      b.previousPosition.copy(b.position);
+      b.quaternion.set(0, 0, 0, 1);
+      b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0);
+      b.force.set(0, 0, 0); b.torque.set(0, 0, 0);
+      b.allowSleep = false; b.wakeUp();
+    });
+    for (const c of this.cons) c.setMotorSpeed(0);
+    this.alive = true; this.ended = ''; this.steps = 0; this.energy = 0;
+    this.novelty = new Set(); this.finished = false; this.finishTime = 0; this.glitched = false;
+    this.flipT = 0; this.progX = 0; this.progT = 0; this.distX = 0; this.maxX = 0;
+    this.out.fill(0);
+  }
+  dispose() {
+    for (const k of this.cons) world.removeConstraint(k);
+    for (const b of this.bodies) world.removeBody(b);
+    scene.remove(this.group);
+    this.mats.forEach(m => m.dispose());
+  }
+}
+
+/* ---------------- simulation ---------------- */
+let creatures = [], leader = null, genTime = 0, paused = false, watchMode = false, editing = false, chartDirty = true;
+const UPV = new CANNON.Vec3(0, 1, 0), FWV = new CANNON.Vec3(1, 0, 0);
+const _up = new CANNON.Vec3(), _fw = new CANNON.Vec3(), _ra = new CANNON.Vec3(), _rb = new CANNON.Vec3(), _ax = new CANNON.Vec3(), _cr = new CANNON.Vec3();
+
+const timeCap = () => S.timeLimitOn ? S.timeLimit : 300;
+function goalW() {
+  if (S.phase === 'free') return 0;
+  if (S.phase === 'walk' || !S.curiosity) return 1;
+  return Math.min(1, gen / S.curiosityFade);
+}
+function curW() {
+  if (!S.curiosity || S.phase === 'walk') return 0;
+  if (S.phase === 'free') return S.curiosityStrength;
+  return S.curiosityStrength * Math.max(0, 1 - gen / S.curiosityFade);
+}
+
+function think(c) {
+  const g = c.genome, J = bp.J, inp = c.inp, tb = c.torso;
+  const om = 2 * Math.PI * (0.4 + 1.6 / (1 + Math.exp(-g[g.length - 1])));
+  const ph = om * c.steps * DT;
+  tb.quaternion.vmult(UPV, _up);
+  tb.quaternion.vmult(FWV, _fw);
+  inp[0] = 1;
+  inp[1] = Math.sin(ph); inp[2] = Math.cos(ph); inp[3] = Math.sin(2 * ph); inp[4] = Math.cos(2 * ph);
+  inp[5] = _up.x; inp[6] = _up.y; inp[7] = _up.z;
+  inp[8] = _fw.x; inp[9] = _fw.z;
+  inp[10] = Math.tanh(tb.velocity.x / 3); inp[11] = Math.tanh(tb.velocity.y / 3); inp[12] = Math.tanh(tb.velocity.z / 3);
+  inp[13] = Math.tanh((tb.position.y - bp.spawnY) * 2);
+
+  // joint angle sensors
+  for (let j = 0; j < J; j++) {
+    const jd = bp.joints[j], A = c.bodies[jd.a], B = c.bodies[jd.b];
+    A.quaternion.vmult(jd.refV, _ra);
+    B.quaternion.vmult(jd.refV, _rb);
+    A.quaternion.vmult(jd.axisV, _ax);
+    _ra.cross(_rb, _cr);
+    const a = Math.atan2(_cr.dot(_ax), _ra.dot(_rb));
+    c.ang[j] = a;
+    inp[BASE_IN + j] = a / Math.PI;
+    inp[BASE_IN + J + j] = c.out[j];
+  }
+
+  // forward pass
+  const nIn = inp.length, hid = c.hid, out = c.out;
+  let o = 0;
+  for (let h = 0; h < HID; h++) {
+    let s = 0;
+    for (let i = 0; i < nIn; i++) s += g[o + i] * inp[i];
+    o += nIn;
+    hid[h] = Math.tanh(s);
+  }
+  for (let j = 0; j < J; j++) {
+    let s = g[o + HID];
+    for (let h = 0; h < HID; h++) s += g[o + h] * hid[h];
+    o += HID + 1;
+    out[j] = Math.tanh(s);
+  }
+
+  // muscles
+  const lim = S.jointLimitDeg * Math.PI / 180;
+  let e = 0;
+  for (let j = 0; j < J; j++) {
+    let sp = out[j] * S.motorSpeed;
+    const a = c.ang[j];
+    if (S.jointLimits) {
+      // positive motor speed lowers the measured angle, so push back past the limit
+      if (a > lim) sp = Math.max(sp, (a - lim) * 12);
+      else if (a < -lim) sp = Math.min(sp, (a + lim) * 12);
+    }
+    c.cons[j].setMotorSpeed(sp);
+    e += Math.abs(out[j]);
+  }
+  c.energy += J ? e / J : 0;
+}
+
+function noveltyKey(c) {
+  const p = c.torso.position;
+  let k = Math.round(_up.x * 2) + ',' + Math.round(_up.y * 2) + ',' + Math.round(_up.z * 2) + ',' + Math.round(p.y * 4) + ',' + Math.floor(p.x) + ',' + Math.floor(p.z);
+  const n = Math.min(4, bp.J);
+  for (let j = 0; j < n; j++) k += ',' + Math.round(c.ang[j] / 0.7);
+  return k;
+}
+
+function endC(c, why) {
+  c.alive = false; c.ended = why;
+  const x = c.torso.position.x;
+  c.distX = Number.isFinite(x) ? x : 0;
+  for (const k of c.cons) k.setMotorSpeed(0);
+  for (const b of c.bodies) { b.allowSleep = true; b.sleep(); }
+}
+
+function post(c) {
+  c.steps++;
+  const tb = c.torso, p = tb.position;
+  let bad = !Number.isFinite(p.x + p.y + p.z);
+  if (!bad && S.glitchCheck) {
+    for (const b of c.bodies) {
+      if (b.velocity.lengthSquared() > 2500 || b.angularVelocity.lengthSquared() > 10000 || b.position.y > 12) { bad = true; break; }
+    }
+  }
+  if (bad) { c.glitched = true; return endC(c, 'glitch'); }
+
+  tb.quaternion.vmult(UPV, _up);
+  const t = c.steps * DT;
+  if (p.x > c.maxX) c.maxX = p.x;
+  if (p.x > c.progX + 0.25) { c.progX = p.x; c.progT = t; }
+  if (c.steps % 12 === 0) {
+    const n = c.novelty.size;
+    c.novelty.add(noveltyKey(c));
+    if (c.novelty.size > n && curW() > 0) c.progT = t;
+  }
+  if (p.x >= S.corridorLength) { c.finished = true; c.finishTime = t; return endC(c, 'finished'); }
+  if (p.y < -3) return endC(c, 'fell');
+  if (_up.y < -0.3) { c.flipT += DT; if (S.flipEnd && c.flipT > 1.5) return endC(c, 'flipped'); }
+  else c.flipT = 0;
+  if (S.stuckEnd && t - c.progT > S.stuckTime) return endC(c, 'stuck');
+}
+
+function fitnessOf(c) {
+  if (c.glitched) return -5;
+  const gw = goalW(), x = c.alive ? c.torso.position.x : c.distX;
+  let f = 0;
+  if (S.distReward) f += gw * Math.max(0, x);
+  if (c.finished) {
+    if (S.finishBonus) f += gw * 15;
+    if (S.speedBonus) f += gw * 15 * Math.max(0, 1 - c.finishTime / timeCap());
+  }
+  if (S.energyPenalty) f -= S.energyStrength * 4 * c.energy / Math.max(1, c.steps);
+  f += curW() * c.novelty.size * 0.15;
+  return f;
+}
+
+function evolve(fits) {
+  const n = genomes.length;
+  const order = [...Array(n).keys()].sort((a, b) => fits[b] - fits[a]);
+  const next = [];
+  const E = Math.min(S.elites, n);
+  for (let i = 0; i < E; i++) next.push(genomes[order[i]].slice());
+  const pick = () => { let best = -1; for (let k = 0; k < 3; k++) { const i = Math.floor(Math.random() * n); if (best < 0 || fits[i] > fits[best]) best = i; } return genomes[best]; };
+  while (next.length < n) {
+    const child = pick().slice();
+    if (S.crossover && Math.random() < 0.5) { const o = pick(); for (let i = 0; i < child.length; i++) if (Math.random() < 0.5) child[i] = o[i]; }
+    mutate(child);
+    next.push(child);
+  }
+  genomes = next;
+}
+
+function endGeneration() {
+  for (const c of creatures) if (c.alive) endC(c, 'time');
+  if (watchMode) { restartRun(); return; }
+  const fits = creatures.map(fitnessOf);
+  let bi = 0;
+  fits.forEach((f, i) => { if (f > fits[bi]) bi = i; });
+  const ok = creatures.filter(c => !c.glitched);
+  const dists = ok.map(c => Math.max(0, c.distX));
+  const best = dists.length ? Math.max(...dists) : 0;
+  const avg = dists.length ? dists.reduce((a, b) => a + b, 0) / dists.length : 0;
+  const fin = ok.filter(c => c.finished).length, gl = creatures.length - ok.length;
+  history.push({ best, avg, fin });
+  if (history.length > 500) history.shift();
+  if (best > record) record = best;
+  lastBest = best;
+  champion = genomes[bi].slice();
+  lastNote = `Gen ${gen + 1}: best ${best.toFixed(1)} m · ${fin} finished${gl ? ` · ${gl} glitched` : ''}`;
+  evolve(fits);
+  gen++;
+  chartDirty = true;
+  saveAll();
+  restartRun();
+}
+
+function restartRun() {
+  genTime = 0; leader = null;
+  creatures.forEach((c, i) => { c.genome = watchMode ? champion : genomes[i]; c.reset(); });
+}
+
+function freshGenomes() { genomes = []; for (let i = 0; i < S.popSize; i++) genomes.push(randomGenome(bp.J)); }
+function resizeGenomes() {
+  while (genomes.length < S.popSize) {
+    if (champion) { const g = champion.slice(); mutate(g); genomes.push(g); }
+    else genomes.push(randomGenome(bp.J));
+  }
+  genomes.length = S.popSize;
+}
+function buildPopulation() {
+  for (const c of creatures) c.dispose();
+  creatures = [];
+  const list = (watchMode && champion) ? [champion] : genomes;
+  list.forEach((g, i) => creatures.push(new Creature(g, i, list.length)));
+  genTime = 0; leader = null;
+}
+
+function simStep() {
+  if (!creatures.length) return;
+  for (const c of creatures) if (c.alive) think(c);
+  world.step(DT);
+  genTime += DT;
+  let any = false;
+  for (const c of creatures) if (c.alive) { post(c); if (c.alive) any = true; }
+  if (!any || genTime >= timeCap()) endGeneration();
+}
+
+/* ---------------- saving ---------------- */
+const packG = g => Array.from(g, v => Math.round(v * 1e4) / 1e4);
+function saveAll() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      settings: S, design, gen, history: history.slice(-300), record, lastBest,
+      champion: champion ? packG(champion) : null, genomes: genomes.map(packG),
+    }));
+  } catch (e) { /* storage full or blocked: keep running */ }
+}
+let saveTimer = 0;
+function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(saveAll, 500); }
+
+/* ---------------- view ---------------- */
+function pickLeader() {
+  let best = null, bf = -Infinity;
+  for (const c of creatures) { if (c.glitched) continue; const f = fitnessOf(c); if (f > bf) { bf = f; best = c; } }
+  leader = best;
+}
+function syncMeshes() {
+  for (const c of creatures) {
+    const isL = c === leader;
+    const o = isL ? 1 : (S.ghosts ? (c.alive ? 0.32 : 0.12) : 0);
+    c.group.visible = !editing && o > 0;
+    if (!c.group.visible) continue;
+    for (const m of c.mats) { m.opacity = o; m.depthWrite = o >= 1; }
+    c.mat.emissive.setHex(isL ? 0x2a1c00 : 0x000000);
+    c.meshes.forEach((m, i) => {
+      const b = c.bodies[i];
+      m.position.copy(b.position); m.quaternion.copy(b.quaternion);
+    });
+    c.group.traverse(m => { m.castShadow = isL; });
+  }
+}
+const _t = new THREE.Vector3(), _nt = new THREE.Vector3(), _d = new THREE.Vector3();
+function updateCamera() {
+  let tgt = null;
+  if (editing) tgt = _t.set(0, 0.5, 0);
+  else if (S.followLeader && leader) {
+    const p = leader.torso.position;
+    if (Number.isFinite(p.x + p.y + p.z)) tgt = _t.set(p.x, clamp(p.y, 0.3, 3), p.z * 0.5);
+  }
+  if (tgt) {
+    _nt.copy(controls.target).lerp(tgt, 0.06);
+    _d.copy(_nt).sub(controls.target);
+    camera.position.add(_d);
+    controls.target.copy(_nt);
+  }
+  sun.position.set(controls.target.x + 6, 12, controls.target.z + 5);
+  sun.target.position.copy(controls.target);
+  controls.update();
+}
+
+function phaseLabel() {
+  if (watchMode) return '👁 Watching last generation’s champion';
+  if (S.phase === 'free') return S.curiosity ? 'Free explore: no goal, rewarded for curiosity only' : 'Free explore with curiosity off: nothing to learn!';
+  if (S.phase === 'walk') return 'Walk challenge: reach the finish line';
+  const gw = goalW();
+  if (gw <= 0) return 'Exploring its body (no goal yet)';
+  if (gw < 1) return `Curious → walking (goal ${Math.round(gw * 100)}%)`;
+  return 'Walk challenge: reach the finish line';
+}
+function updateHUD() {
+  $('phase').textContent = phaseLabel();
+  $('hGen').textContent = gen + 1;
+  $('hTime').textContent = `${genTime.toFixed(1)}s / ${timeCap()}s`;
+  $('hAlive').textContent = `${creatures.filter(c => c.alive).length} / ${creatures.length}`;
+  const lx = leader ? (leader.alive ? leader.torso.position.x : leader.distX) : NaN;
+  $('hLead').textContent = Number.isFinite(lx) ? `${Math.max(0, lx).toFixed(1)} / ${S.corridorLength} m` : '–';
+  $('hLast').textContent = gen > 0 ? lastBest.toFixed(1) + ' m' : '–';
+  $('hRec').textContent = record > 0 ? record.toFixed(1) + ' m' : '–';
+  $('hNote').textContent = (paused ? '⏸ Paused · ' : '') + lastNote;
+}
+function drawChart() {
+  const cv = $('chart'), x = cv.getContext('2d'), W = cv.width, H = cv.height;
+  x.clearRect(0, 0, W, H);
+  const h = history.slice(-80);
+  if (h.length < 2) {
+    x.fillStyle = '#9aa3b5'; x.font = '11px system-ui,sans-serif';
+    x.fillText('Progress chart shows up after 2 generations', 6, H / 2 + 4);
+    return;
+  }
+  const max = Math.max(1, ...h.map(p => p.best));
+  const line = (key, col) => {
+    x.beginPath();
+    h.forEach((p, i) => {
+      const px = i / (h.length - 1) * (W - 4) + 2, py = H - 4 - (Math.max(0, p[key]) / max) * (H - 16);
+      i ? x.lineTo(px, py) : x.moveTo(px, py);
+    });
+    x.strokeStyle = col; x.lineWidth = 2; x.stroke();
+  };
+  line('avg', '#5aa9ff');
+  line('best', '#ffc83d');
+  x.font = '10px system-ui,sans-serif';
+  x.fillStyle = '#ffc83d'; x.fillText(`best ${max.toFixed(1)} m`, 4, 10);
+  x.fillStyle = '#5aa9ff'; x.fillText('average', 80, 10);
+}
+
+/* ---------------- settings panel ---------------- */
+const fmt = (v, step) => step < 1 ? Number(v).toFixed(step < 0.1 ? 2 : 1) : String(v);
+function buildSettingsUI() {
+  const groups = {};
+  for (const s of SCHEMA) (groups[s.g] || (groups[s.g] = [])).push(s);
+  let h = '';
+  for (const [g, items] of Object.entries(groups)) {
+    h += `<details ${['Phase', 'Anti-cheat', 'Rewards'].includes(g) ? 'open' : ''}><summary>${g}</summary>`;
+    if (GROUP_NOTES[g]) h += `<div class="note">${GROUP_NOTES[g]}</div>`;
+    for (const s of items) {
+      if (s.type === 'toggle') {
+        h += `<label class="set"><span>${s.label}</span><span class="sw"><input type="checkbox" data-s="${s.key}" ${S[s.key] ? 'checked' : ''}><span></span></span></label>`;
+      } else if (s.type === 'range') {
+        h += `<div class="set"><span>${s.label}</span><input type="range" data-s="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${S[s.key]}"><span class="val">${fmt(S[s.key], s.step)}</span></div>`;
+      } else {
+        h += `<div class="set"><span>${s.label}</span><select data-s="${s.key}">${s.opts.map(([v, t]) => `<option value="${v}" ${S[s.key] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`;
+      }
+    }
+    h += '</details>';
+  }
+  $('setBody').innerHTML = h;
+}
+function applySetting(k) {
+  switch (k) {
+    case 'gravity': world.gravity.set(0, -S.gravity, 0); break;
+    case 'friction': world.defaultContactMaterial.friction = S.friction; break;
+    case 'muscle': creatures.forEach(c => c.cons.forEach(k2 => k2.setMotorMaxForce(S.muscle))); break;
+    case 'shadows': sun.castShadow = S.shadows; break;
+    case 'popSize': resizeGenomes(); if (!watchMode) buildPopulation(); break;
+    case 'walls': case 'corridorLength': case 'steps': case 'gaps': case 'ramp': buildWorld(); restartRun(); break;
+  }
+  saveSoon();
+}
+$('setBody').addEventListener('input', e => {
+  const k = e.target.dataset.s; if (!k) return;
+  const s = SCHEMA_BY[k];
+  const v = s.type === 'toggle' ? e.target.checked : s.type === 'range' ? parseFloat(e.target.value) : e.target.value;
+  if (s.type === 'range') e.target.nextElementSibling.textContent = fmt(v, s.step);
+  if (s.heavy && s.type === 'range') return; // applied on release
+  S[k] = v; applySetting(k);
+});
+$('setBody').addEventListener('change', e => {
+  const k = e.target.dataset.s; if (!k) return;
+  const s = SCHEMA_BY[k];
+  if (!(s.heavy && s.type === 'range')) return;
+  S[k] = parseFloat(e.target.value); applySetting(k);
+});
+$('setDefaults').onclick = () => {
+  setDefaults();
+  world.gravity.set(0, -S.gravity, 0);
+  world.defaultContactMaterial.friction = S.friction;
+  sun.castShadow = S.shadows;
+  creatures.forEach(c => c.cons.forEach(k => k.setMotorMaxForce(S.muscle)));
+  resizeGenomes();
+  if (!watchMode) buildPopulation();
+  buildWorld(); restartRun();
+  buildSettingsUI(); saveAll();
+};
+
+/* ---------------- body editor ---------------- */
+let workDesign = null, previewGroup = null;
+const previewMat = new THREE.MeshStandardMaterial({ color: 0xffc83d, roughness: 0.5 });
+const jointMat = new THREE.MeshStandardMaterial({ color: 0xff4d6d, roughness: 0.4 });
+const DIR_OPTS = [['down', 'Down'], ['out', 'Out to the side'], ['forward', 'Forward'], ['back', 'Backward'], ['up', 'Up']];
+const JOINT_OPTS = [['pitch', 'Swing (front/back)'], ['roll', 'Side (left/right)'], ['yaw', 'Twist']];
+const FOOT_OPTS = [['none', 'None'], ['ball', 'Ball'], ['pad', 'Flat pad']];
+const SOCKET_OPTS = Object.keys(SOCKETS).map(k => [k, k.replace('-', ' ')]);
+
+function edRange(key, label, val, min, max, step) {
+  return `<div class="set"><span>${label}</span><input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${val}"><span class="val">${val}</span></div>`;
+}
+function limbCard(L, i) {
+  const sel = (f, opts) => `<select data-k="l-${i}-${f}">${opts.map(([v, t]) => `<option value="${v}" ${L[f] === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+  const rng = (f, min, max, st) => `<div class="rv"><input type="range" data-k="l-${i}-${f}" min="${min}" max="${max}" step="${st}" value="${L[f]}"><span class="val">${L[f]}</span></div>`;
+  return `<div class="limb"><div class="top"><span>Limb ${i + 1}</span><span><button data-act="mirror" data-l="${i}">⇋ Mirror</button><button data-act="del" data-l="${i}">✕</button></span></div>
+  <div class="grid">
+    <span>Attach at</span>${sel('socket', SOCKET_OPTS)}
+    <span>Points</span>${sel('dir', DIR_OPTS)}
+    <span>Parts</span>${rng('segs', 1, 4, 1)}
+    <span>Part length</span>${rng('len', 0.1, 0.8, 0.02)}
+    <span>Thickness</span>${rng('thick', 0.04, 0.3, 0.01)}
+    <span>First joint</span>${sel('hip', JOINT_OPTS)}
+    <span>Other joints</span>${sel('knee', JOINT_OPTS)}
+    <span>Foot</span>${sel('foot', FOOT_OPTS)}
+  </div></div>`;
+}
+function renderEditor() {
+  const d = workDesign, J = d.limbs.reduce((s, l) => s + l.segs, 0);
+  $('edBody').innerHTML = `
+  <div class="note">Build a creature from a body block plus limbs. Each limb is a chain of parts linked by joints its brain controls. Using a new body starts evolution over.</div>
+  <div class="set"><span>Preset</span><select data-act="preset"><option value="">Choose…</option>${Object.entries(PRESETS).map(([k, p]) => `<option value="${k}">${p.name}</option>`).join('')}</select></div>
+  <button data-act="random" class="wide">🎲 Random body</button>
+  <details open><summary>Body block</summary>
+    ${edRange('t-x', 'Length', d.torso.x, 0.2, 2, 0.02)}
+    ${edRange('t-y', 'Height', d.torso.y, 0.1, 1, 0.02)}
+    ${edRange('t-z', 'Width', d.torso.z, 0.2, 1.2, 0.02)}
+  </details>
+  <details open><summary>Limbs (${d.limbs.length}) · ${J} joints</summary>
+    ${J > 30 ? '<div class="note" style="color:#ff9a7a">Lots of joints: training will be slower.</div>' : ''}
+    ${J === 0 ? '<div class="note" style="color:#ff9a7a">No joints: it can’t move at all. Add a limb!</div>' : ''}
+    ${d.limbs.map(limbCard).join('')}
+    <button data-act="add" class="wide">+ Add limb</button>
+  </details>
+  <div class="actions"><button data-act="cancel">Cancel</button><button data-act="apply" class="on">✓ Use this body</button></div>`;
+}
+function rebuildPreview() {
+  if (previewGroup) { previewGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); scene.remove(previewGroup); previewGroup = null; }
+  if (!workDesign) return;
+  const b = blueprint(workDesign);
+  previewGroup = new THREE.Group();
+  b.parts.forEach(p => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(p.he[0] * 2, p.he[1] * 2, p.he[2] * 2), previewMat);
+    m.position.set(p.pos[0], p.pos[1] + b.spawnY, p.pos[2]); m.castShadow = true;
+    if (p.foot) {
+      const fg = p.foot.type === 'ball' ? new THREE.SphereGeometry(p.foot.r, 16, 12) : new THREE.BoxGeometry(...p.foot.he.map(v => v * 2));
+      const fm = new THREE.Mesh(fg, previewMat); fm.position.set(...p.foot.off); fm.castShadow = true; m.add(fm);
+    }
+    previewGroup.add(m);
+  });
+  b.joints.forEach(j => {
+    const pa = b.parts[j.a].pos;
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), jointMat);
+    s.position.set(pa[0] + j.pivotA[0], pa[1] + j.pivotA[1] + b.spawnY, pa[2] + j.pivotA[2]);
+    previewGroup.add(s);
+  });
+  scene.add(previewGroup);
+}
+function openEditor() {
+  closeSettings();
+  editing = true;
+  workDesign = clone(design);
+  $('editor').classList.add('open'); $('bBody').classList.add('on');
+  renderEditor(); rebuildPreview();
+}
+function closeEditor(apply) {
+  if (apply && workDesign) {
+    for (const c of creatures) c.dispose();
+    creatures = [];
+    design = workDesign;
+    bp = blueprint(design);
+    buildGeoCache();
+    gen = 0; history = []; record = 0; lastBest = 0; champion = null; chartDirty = true;
+    watchMode = false; $('bWatch').classList.remove('on');
+    lastNote = 'New body! Gen 1 is starting.';
+    freshGenomes(); buildPopulation(); saveAll();
+  }
+  workDesign = null; rebuildPreview();
+  editing = false;
+  $('editor').classList.remove('open'); $('bBody').classList.remove('on');
+}
+$('edBody').addEventListener('input', e => {
+  const k = e.target.dataset.k; if (!k || !workDesign) return;
+  const v = e.target.type === 'range' ? parseFloat(e.target.value) : e.target.value;
+  const parts = k.split('-');
+  if (parts[0] === 't') workDesign.torso[parts[1]] = v;
+  else workDesign.limbs[+parts[1]][parts[2]] = v;
+  if (e.target.type === 'range' && e.target.nextElementSibling) e.target.nextElementSibling.textContent = v;
+  rebuildPreview();
+});
+$('edBody').addEventListener('change', e => {
+  if (!workDesign) return;
+  if (e.target.dataset.act === 'preset' && e.target.value) { workDesign = presetDesign(e.target.value); renderEditor(); rebuildPreview(); return; }
+  const k = e.target.dataset.k;
+  if (k && k.endsWith('-segs')) renderEditor(); // refresh joint count
+});
+$('edBody').addEventListener('click', e => {
+  const btn = e.target.closest('button'); if (!btn || !workDesign) return;
+  const act = btn.dataset.act, i = +btn.dataset.l;
+  if (act === 'apply') return closeEditor(true);
+  if (act === 'cancel') return closeEditor(false);
+  if (act === 'random') workDesign = randomDesign();
+  else if (act === 'add') workDesign.limbs.push(leg('mid-left', {}));
+  else if (act === 'del') workDesign.limbs.splice(i, 1);
+  else if (act === 'mirror') {
+    const L = clone(workDesign.limbs[i]);
+    L.socket = L.socket.replace('left', '#').replace('right', 'left').replace('#', 'right');
+    workDesign.limbs.splice(i + 1, 0, L);
+  } else return;
+  renderEditor(); rebuildPreview();
+});
+$('edClose').onclick = () => closeEditor(false);
+
+/* ---------------- buttons ---------------- */
+function closeSettings() { $('settings').classList.remove('open'); $('bSet').classList.remove('on'); }
+$('bSet').onclick = () => {
+  if ($('settings').classList.contains('open')) return closeSettings();
+  if (editing) closeEditor(false);
+  $('settings').classList.add('open'); $('bSet').classList.add('on');
+};
+$('setClose').onclick = closeSettings;
+$('bBody').onclick = () => editing ? closeEditor(false) : openEditor();
+function togglePause() {
+  paused = !paused;
+  $('bPause').textContent = paused ? '▶ Resume' : '⏸ Pause';
+  $('bPause').classList.toggle('on', paused);
+}
+$('bPause').onclick = togglePause;
+$('bNext').onclick = () => { if (!editing) endGeneration(); };
+$('bWatch').onclick = () => {
+  if (!champion) { lastNote = 'Let one generation finish first, then you can watch the best.'; return; }
+  watchMode = !watchMode;
+  $('bWatch').classList.toggle('on', watchMode);
+  buildPopulation();
+};
+let resetArm = 0;
+$('bReset').onclick = () => {
+  if (Date.now() - resetArm > 2500) {
+    resetArm = Date.now();
+    $('bReset').textContent = 'Tap again to reset';
+    setTimeout(() => { if (resetArm && Date.now() - resetArm >= 2400) $('bReset').textContent = '↺ Reset'; }, 2500);
+    return;
+  }
+  resetArm = 0; $('bReset').textContent = '↺ Reset';
+  gen = 0; history = []; record = 0; lastBest = 0; champion = null; chartDirty = true;
+  watchMode = false; $('bWatch').classList.remove('on');
+  lastNote = 'Evolution reset. Fresh random brains!';
+  freshGenomes(); buildPopulation(); saveAll();
+};
+addEventListener('keydown', e => {
+  if (e.target.closest('input,select,textarea')) return;
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+  if (e.code === 'KeyN' && !editing) endGeneration();
+});
+
+/* ---------------- start ---------------- */
+buildSettingsUI();
+buildWorld();
+buildGeoCache();
+if (genomes.length) resizeGenomes(); else freshGenomes();
+buildPopulation();
+drawChart();
+
+let frameN = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  if (!paused && !editing) {
+    if (S.turbo) { const t0 = performance.now(); do simStep(); while (performance.now() - t0 < 25); }
+    else for (let i = 0; i < S.simSpeed; i++) simStep();
+  }
+  pickLeader();
+  syncMeshes();
+  updateCamera();
+  if (++frameN % 6 === 0) updateHUD();
+  if (chartDirty) { drawChart(); chartDirty = false; }
+  renderer.render(scene, camera);
+}
+frame();
+</script>
+</body>
+</html>
